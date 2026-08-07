@@ -7,7 +7,12 @@ import re
 import sys
 
 from .corpus import resolve_refs
-from .prompts import EXERCISE_SCHEMA, build_exercise_messages, build_messages
+from .prompts import (
+    EXERCISE_SCHEMA,
+    build_exercise_messages,
+    build_messages,
+    build_variant_messages,
+)
 
 _LANG_RE = re.compile(r"^```(\w+)", re.MULTILINE)
 _FENCE_RE = re.compile(r"^```(?:json)?\s*")
@@ -301,7 +306,60 @@ def validate_exercise(step: dict, prefix: str) -> tuple[dict, list[str]]:
     return out_step, errors
 
 
-_LIVE_OPEN_KEYS = ("type", "question", "reference_solution", "rubric")
+_LIVE_OPEN_KEYS = (
+    "type",
+    "question",
+    "task",
+    "output_spec",
+    "constraints",
+    "hints",
+    "level",
+    "source_chunks",
+    "source_annotations",
+    "reference_solution",
+    "rubric",
+)
+_LEVELS = ("easy", "medium", "hard")
+
+
+def _validate_source_annotations(value, prefix: str) -> tuple[list, list[str]]:
+    """校验 source_annotations 数组（每项 quote/explanation/doc_ref）。"""
+    errors: list[str] = []
+    out: list[dict] = []
+    if not isinstance(value, list):
+        return [], [f"{prefix}: 必须是数组"]
+    if len(value) > 3:
+        errors.append(f"{prefix}: 最多 3 项")
+    for i, item in enumerate(value):
+        iprefix = f"{prefix}[{i}]"
+        if not isinstance(item, dict):
+            errors.append(f"{iprefix}: 必须是对象")
+            continue
+        out_item: dict = {}
+        quote = item.get("quote")
+        if not isinstance(quote, str) or not quote:
+            errors.append(f"{iprefix}.quote: 必须是非空字符串")
+        elif len(quote) > 300:
+            errors.append(f"{iprefix}.quote: 长度须 ≤300")
+        else:
+            out_item["quote"] = quote
+        expl = item.get("explanation")
+        if not isinstance(expl, str) or not expl:
+            errors.append(f"{iprefix}.explanation: 必须是非空字符串")
+        elif not 80 <= len(expl) <= 500:
+            errors.append(f"{iprefix}.explanation: 长度须在 80-500 之间")
+        else:
+            out_item["explanation"] = expl
+        doc_ref = item.get("doc_ref")
+        if doc_ref is not None:
+            if not isinstance(doc_ref, str):
+                errors.append(f"{iprefix}.doc_ref: 必须是字符串")
+            elif len(doc_ref) > 200:
+                errors.append(f"{iprefix}.doc_ref: 长度须 ≤200")
+            else:
+                out_item["doc_ref"] = doc_ref
+        out.append(out_item)
+    return out, errors
 
 
 def _validate_open_exercise(data: dict) -> tuple[dict, list[str]]:
@@ -313,6 +371,85 @@ def _validate_open_exercise(data: dict) -> tuple[dict, list[str]]:
         errors.append("question: 必须是非空字符串")
     elif len(q) > 500:
         errors.append("question: 长度须 ≤500")
+
+    task = data.get("task")
+    if not isinstance(task, str) or not task:
+        errors.append("task: 必须是非空字符串")
+    elif len(task) > 500:
+        errors.append("task: 长度须 ≤500")
+
+    output_spec = data.get("output_spec")
+    if not isinstance(output_spec, str) or not output_spec:
+        errors.append("output_spec: 必须是非空字符串")
+    elif len(output_spec) > 1000:
+        errors.append("output_spec: 长度须 ≤1000")
+
+    constraints = data.get("constraints")
+    if constraints is None:
+        errors.append("constraints: 必须是字符串")
+    elif not isinstance(constraints, str):
+        errors.append("constraints: 必须是字符串")
+    elif len(constraints) > 800:
+        errors.append("constraints: 长度须 ≤800")
+
+    hints = data.get("hints")
+    if hints is None:
+        out["hints"] = []
+    elif not isinstance(hints, list):
+        errors.append("hints: 必须是字符串数组")
+        out["hints"] = []
+    else:
+        if len(hints) > 3:
+            errors.append("hints: 最多 3 项")
+        hint_out: list[str] = []
+        for i, h in enumerate(hints):
+            if not isinstance(h, str):
+                errors.append(f"hints[{i}]: 必须是字符串")
+            elif len(h) > 200:
+                errors.append(f"hints[{i}]: 长度须 ≤200")
+            else:
+                hint_out.append(h)
+        out["hints"] = hint_out
+
+    level = data.get("level")
+    if level is None:
+        out["level"] = "medium"
+    elif level not in _LEVELS:
+        errors.append("level: 只能是 easy / medium / hard")
+    else:
+        out["level"] = level
+
+    chunks = data.get("source_chunks")
+    if chunks is None:
+        errors.append("source_chunks: 必须是字符串数组")
+        out["source_chunks"] = []
+    elif not isinstance(chunks, list):
+        errors.append("source_chunks: 必须是字符串数组")
+        out["source_chunks"] = []
+    else:
+        if len(chunks) > 5:
+            errors.append("source_chunks: 最多 5 项")
+        chunk_out: list[str] = []
+        for i, c in enumerate(chunks):
+            if not isinstance(c, str):
+                errors.append(f"source_chunks[{i}]: 必须是字符串")
+            elif not c or c.startswith("#") or c.count("#") > 1 or c.endswith("#"):
+                errors.append(f"source_chunks[{i}]: 格式应为 path 或 path#标题")
+            elif len(c) > 200:
+                errors.append(f"source_chunks[{i}]: 长度须 ≤200")
+            else:
+                chunk_out.append(c)
+        out["source_chunks"] = chunk_out
+
+    ann = data.get("source_annotations")
+    if ann is None:
+        errors.append("source_annotations: 必须是数组")
+        out["source_annotations"] = []
+    else:
+        ann_out, ann_errs = _validate_source_annotations(ann, "source_annotations")
+        errors.extend(ann_errs)
+        out["source_annotations"] = ann_out
+
     rs = data.get("reference_solution")
     if rs is not None:
         if not isinstance(rs, str):
@@ -328,11 +465,28 @@ def _validate_open_exercise(data: dict) -> tuple[dict, list[str]]:
     return out, errors
 
 
+def _validate_optional_fields(data: dict, out: dict, errs: list[str]) -> None:
+    """mcq / fill_blank / code 的可选 level 与 source_annotations。"""
+    level = data.get("level")
+    if level is not None:
+        if level not in _LEVELS:
+            errs.append("level: 只能是 easy / medium / hard")
+        else:
+            out["level"] = level
+    ann = data.get("source_annotations")
+    if ann is not None:
+        ann_out, ann_errs = _validate_source_annotations(ann, "source_annotations")
+        errs.extend(ann_errs)
+        if not ann_errs:
+            out["source_annotations"] = ann_out
+
+
 def validate_live_exercise(data) -> tuple[dict, list[str]]:
     """校验实时生成的单题练习（无 kind 字段）。
 
-    mcq / fill_blank / code 复用 validate_exercise 的同一套规则；
-    open 为新增开放题型。errors 为空即合法。
+    mcq / fill_blank / code 复用 validate_exercise 的同一套规则，
+    另接受可选 level 与 source_annotations；open 为结构化开放题型。
+    errors 为空即合法。
     """
     if not isinstance(data, dict):
         return {}, ["练习必须是 JSON 对象"]
@@ -344,18 +498,14 @@ def validate_live_exercise(data) -> tuple[dict, list[str]]:
     step = dict(data)
     step.setdefault("kind", "exercise")
     out, errs = validate_exercise(step, "")
+    _validate_optional_fields(data, out, errs)
     # 实时场景无路径前缀，去掉 "xxx." 形式的前导点。
     out.pop("kind", None)
     return out, [e[1:] if e.startswith(".") else e for e in errs]
 
 
-def generate_live_exercise(ctx_text: str, difficulty: str, topic: str | None, chat_fn) -> dict:
-    """调用 chat_fn 生成单题练习并校验；失败时重试一次，否则抛出 CurriculumError。
-
-    与 generate_curriculum 同款回路：解析失败 / 校验失败时把错误文本追加为
-    新一轮 user 消息，让模型修正后重新输出完整 JSON。
-    """
-    messages = build_exercise_messages(ctx_text, difficulty, topic, EXERCISE_SCHEMA)
+def _exercise_loop(messages: list[dict], chat_fn) -> dict:
+    """生成回路：解析失败 / 校验失败时把错误文本追加为新一轮 user 消息，重试一次。"""
     errors: list[str] = []
     for _attempt in range(2):
         content = chat_fn(messages)
@@ -385,6 +535,24 @@ def generate_live_exercise(ctx_text: str, difficulty: str, topic: str | None, ch
             continue
         return exercise
     raise CurriculumError(errors)
+
+
+def generate_live_exercise(ctx_text: str, difficulty: str, topic: str | None, chat_fn) -> dict:
+    """调用 chat_fn 生成单题练习并校验；失败时重试一次，否则抛出 CurriculumError。"""
+    messages = build_exercise_messages(ctx_text, difficulty, topic, EXERCISE_SCHEMA)
+    return _exercise_loop(messages, chat_fn)
+
+
+def generate_live_variant(
+    ctx_text: str, variant_of: dict, difficulty: str, topic: str | None, chat_fn
+) -> dict:
+    """调用 chat_fn 生成同题变体并校验；失败时重试一次，否则抛出 CurriculumError。
+
+    变体要求改变约束/输入规模/性能要求/错误处理/功能扩展 之一，
+    保持难度与知识点，题目不得与原文重复；响应结构与单题一致。
+    """
+    messages = build_variant_messages(ctx_text, variant_of, difficulty, topic, EXERCISE_SCHEMA)
+    return _exercise_loop(messages, chat_fn)
 
 
 def generate_curriculum(units, opts: dict, chat_fn) -> tuple[dict, int]:

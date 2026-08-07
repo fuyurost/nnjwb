@@ -486,6 +486,58 @@ body.drawer-open { overflow: hidden; }
 .verdict.part { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
 .verdict.no { background: var(--md-error-container); color: var(--md-on-error-container); }
 
+/* open 题结构化区块（难度徽章 / 任务 / 输出规格 / 约束 / 提示 / 原文锚定讲解） */
+.open-struct { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
+.open-section-title { font-size: 13px; font-weight: 600; color: var(--md-on-surface-variant); margin-bottom: 6px; }
+.level-badge {
+  display: inline-block;
+  border-radius: 12px;
+  padding: 2px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+}
+.level-badge.easy { background: var(--md-success-container); color: var(--md-success); }
+.level-badge.medium { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.level-badge.hard { background: var(--md-error-container); color: var(--md-on-error-container); }
+.spec-pre {
+  background: var(--md-surface-container-high);
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-sm);
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  overflow-x: auto;
+}
+.constraint-list { margin: 4px 0 0; padding-left: 20px; }
+.hints { margin: 4px 0 0; }
+.hints summary, .annotation-expl summary { cursor: pointer; color: var(--md-on-surface-variant); font-size: 13.5px; }
+.annotations { display: flex; flex-direction: column; gap: 10px; }
+.annotation {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-sm);
+  padding: 8px 12px;
+  background: var(--md-surface-container-low);
+}
+.annotation-quote {
+  margin: 0 0 6px;
+  padding: 2px 12px;
+  border-left: 3px solid var(--md-primary);
+  background: var(--md-surface-container);
+  border-radius: 0 var(--md-shape-sm) var(--md-shape-sm) 0;
+  color: var(--md-on-surface);
+  font-size: 13.5px;
+}
+.annotation-expl { margin: 4px 0; }
+.annotation-docref { font-size: 12.5px; color: var(--md-primary); text-decoration: none; }
+.annotation-docref:hover { text-decoration: underline; }
+
+.chat-bubble.assistant { white-space: normal; }
+.chat-bubble.assistant .md { font-size: 14px; }
+
 .snackbar {
   position: fixed;
   left: 50%;
@@ -1010,6 +1062,63 @@ body.drawer-open { overflow: hidden; }
     window.scrollTo(0, 0);
   }
 
+  function levelLabel(lv) {
+    if (lv === "easy") return "简单";
+    if (lv === "hard") return "难";
+    return "中等";
+  }
+
+  function openSectionsHtml(st) {
+    var h = "";
+    if (st.level) {
+      h += '<div class="open-level"><span class="level-badge ' + escapeHtml(st.level) + '">' + levelLabel(st.level) + '</span></div>';
+    }
+    if (st.task) {
+      h += '<div class="open-section"><div class="open-section-title">任务</div><div class="md">' + md(st.task) + '</div></div>';
+    }
+    if (st.output_spec) {
+      h += '<div class="open-section"><div class="open-section-title">输出规格</div><pre class="spec-pre">' + escapeHtml(st.output_spec) + '</pre></div>';
+    }
+    if (st.constraints) {
+      h += '<div class="open-section"><div class="open-section-title">约束</div><ul class="constraint-list">';
+      var lines = String(st.constraints).split(/\n+/);
+      var i;
+      for (i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (line) h += '<li>' + escapeHtml(line) + '</li>';
+      }
+      h += '</ul></div>';
+    }
+    if (st.hints && st.hints.length) {
+      h += '<details class="hints"><summary>提示</summary><ul>';
+      for (var j = 0; j < st.hints.length; j++) {
+        h += '<li>' + md(st.hints[j]) + '</li>';
+      }
+      h += '</ul></details>';
+    }
+    if (st.source_annotations && st.source_annotations.length) {
+      h += '<div class="open-section"><div class="open-section-title">原文锚定讲解</div><div class="annotations">';
+      for (var k = 0; k < st.source_annotations.length; k++) {
+        var ann = st.source_annotations[k];
+        h += '<div class="annotation">';
+        h += '<blockquote class="annotation-quote">' + escapeHtml(ann.quote || "") + '</blockquote>';
+        if (ann.explanation) {
+          h += '<details class="annotation-expl"><summary>展开讲解</summary><div class="md">' + md(ann.explanation) + '</div></details>';
+        }
+        if (ann.doc_ref) {
+          if (/^https?:/i.test(ann.doc_ref)) {
+            h += '<a class="annotation-docref" href="' + escapeHtml(ann.doc_ref) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(ann.doc_ref) + '</a>';
+          } else {
+            h += '<span class="annotation-docref">' + escapeHtml(ann.doc_ref) + '</span>';
+          }
+        }
+        h += '</div>';
+      }
+      h += '</div></div>';
+    }
+    return h;
+  }
+
   function renderExerciseWidget(container, les, st, stepIdx, opts) {
     var live = !!(opts && (opts.live || opts.mode === "live"));
     var locked = false;
@@ -1164,6 +1273,10 @@ body.drawer-open { overflow: hidden; }
         highlightScope(solBox);
       });
     } else if (st.type === "open") {
+      var struct = document.createElement("div");
+      struct.className = "open-struct";
+      struct.innerHTML = openSectionsHtml(st);
+      box.appendChild(struct);
       var ota = document.createElement("textarea");
       ota.className = "code-input";
       ota.placeholder = "在这里写下你的回答";
@@ -1180,10 +1293,17 @@ body.drawer-open { overflow: hidden; }
         lock();
         checkBtn.disabled = true;
         checkBtn.textContent = "批改中…";
+        var refParts = [];
+        if (st.reference_solution) {
+          refParts.push(st.reference_solution);
+        } else {
+          if (st.task) refParts.push("任务：" + st.task);
+          if (st.output_spec) refParts.push("输出规格：" + st.output_spec);
+        }
         apiPost("/api/check", {
           question: st.question || "",
           answer: ota.value,
-          reference: st.reference_solution || null,
+          reference: refParts.join("\n") || null,
           type: "open"
         }, function (res) {
           checkBtn.disabled = false;
@@ -1301,6 +1421,7 @@ body.drawer-open { overflow: hidden; }
   var liveLessonId = null;
   var liveDifficulty = "medium";
   var liveHistory = [];
+  var currentLiveExercise = null;
   var snackbarEl = null;
 
   function snackbar(msg) {
@@ -1366,18 +1487,61 @@ body.drawer-open { overflow: hidden; }
     var regen = document.getElementById("btn-regenerate");
     var prog = document.getElementById("live-progress");
     var exBox = document.getElementById("live-ex");
+    var vbtn = document.getElementById("btn-variant");
     if (!btn || !prog || !exBox) return;
     if (btn.disabled) return;
     btn.disabled = true;
+    if (vbtn) vbtn.disabled = true;
     regen.classList.add("hidden");
     prog.classList.remove("hidden");
     exBox.innerHTML = "";
+    currentLiveExercise = null;
     apiPost("/api/exercise", {
       lesson_id: liveLessonId,
       topic: null,
       difficulty: liveDifficulty
     }, function (res) {
       btn.disabled = false;
+      if (vbtn) vbtn.disabled = false;
+      prog.classList.add("hidden");
+      if (res.error) return;
+      if (!res.exercise) {
+        snackbar("出题失败：返回数据不完整");
+        return;
+      }
+      renderLiveExercise(exBox, res.exercise);
+      regen.classList.remove("hidden");
+    });
+  }
+
+  function askVariant() {
+    var btn = document.getElementById("btn-ask-exercise");
+    var regen = document.getElementById("btn-regenerate");
+    var prog = document.getElementById("live-progress");
+    var exBox = document.getElementById("live-ex");
+    var vbtn = document.getElementById("btn-variant");
+    if (!btn || !prog || !exBox || !currentLiveExercise || !vbtn) return;
+    if (vbtn.disabled) return;
+    vbtn.disabled = true;
+    btn.disabled = true;
+    regen.classList.add("hidden");
+    prog.classList.remove("hidden");
+    apiPost("/api/exercise", {
+      lesson_id: liveLessonId,
+      topic: null,
+      difficulty: liveDifficulty,
+      variant_of: {
+        question: currentLiveExercise.question || "",
+        type: currentLiveExercise.type || "",
+        task: currentLiveExercise.task || null,
+        output_spec: currentLiveExercise.output_spec || null,
+        constraints: currentLiveExercise.constraints || null,
+        code: currentLiveExercise.starter_code || currentLiveExercise.solution || null,
+        solution: currentLiveExercise.solution || null
+      }
+    }, function (res) {
+      btn.disabled = false;
+      vbtn.disabled = false;
       prog.classList.add("hidden");
       if (res.error) return;
       if (!res.exercise) {
@@ -1391,20 +1555,16 @@ body.drawer-open { overflow: hidden; }
 
   function renderLiveExercise(box, ex) {
     box.innerHTML = "";
-    var step = {
-      kind: "exercise",
-      type: ex.type || "open",
-      question: ex.question || "",
-      options: ex.options,
-      answer_index: ex.answer_index,
-      answer: ex.answer,
-      accepted: ex.accepted,
-      starter_code: ex.starter_code,
-      solution: ex.solution,
-      explanation: ex.explanation,
-      reference_solution: ex.reference_solution,
-      rubric: ex.rubric
-    };
+    var step = { kind: "exercise", type: ex.type || "open" };
+    var k;
+    for (k in ex) {
+      if (Object.prototype.hasOwnProperty.call(ex, k)) step[k] = ex[k];
+    }
+    currentLiveExercise = ex;
+    var vbtn = document.getElementById("btn-variant");
+    if (vbtn) {
+      vbtn.classList.toggle("hidden", !(ex.type === "open" || ex.type === "code"));
+    }
     var q = document.createElement("div");
     q.className = "md";
     q.innerHTML = md(step.question);
@@ -1419,9 +1579,14 @@ body.drawer-open { overflow: hidden; }
     if (!list) return;
     var b = document.createElement("div");
     b.className = "chat-bubble " + who;
-    b.textContent = msg;
+    if (who === "assistant") {
+      b.innerHTML = '<div class="md">' + md(msg) + '</div>';
+    } else {
+      b.textContent = msg;
+    }
     list.appendChild(b);
     list.scrollTop = list.scrollHeight;
+    if (who === "assistant") highlightScope(list);
   }
 
   function sendChat() {
@@ -1490,6 +1655,7 @@ body.drawer-open { overflow: hidden; }
           '<div class="live-ask-row">' +
             '<button type="button" class="btn primary" id="btn-ask-exercise">出题</button>' +
             '<button type="button" class="btn tonal hidden" id="btn-regenerate">换一题</button>' +
+            '<button type="button" class="btn tonal hidden" id="btn-variant">同题变体</button>' +
           '</div>' +
           '<div class="progress hidden" id="live-progress"></div>' +
           '<div class="live-ex" id="live-ex"></div>' +
@@ -1522,6 +1688,7 @@ body.drawer-open { overflow: hidden; }
     }
     document.getElementById("btn-ask-exercise").addEventListener("click", askExercise);
     document.getElementById("btn-regenerate").addEventListener("click", askExercise);
+    document.getElementById("btn-variant").addEventListener("click", askVariant);
     document.getElementById("btn-chat-send").addEventListener("click", sendChat);
     document.getElementById("chat-input").addEventListener("keydown", function (ev) {
       if (ev.key === "Enter") {

@@ -4,12 +4,15 @@ import re
 
 from nnjwb.prompts import (
     CHECK_SYSTEM,
+    CONCRETENESS_RULES,
+    EXERCISE_SCHEMA,
     EXERCISE_SYSTEM,
     TUTOR_SYSTEM,
     build_ask_messages,
     build_check_messages,
     build_exercise_messages,
     build_messages,
+    build_variant_messages,
 )
 
 STATS = {"site": "示例Python站", "n": 4, "total_tokens": 140, "langs": "python"}
@@ -119,3 +122,64 @@ def test_check_messages_without_reference():
     user = msgs[1]["content"]
     assert "参考答案" not in user
     assert "题型" not in user
+
+
+# ---------------------------------------------------------------- 具象化公共规则 / 开放题 schema
+
+
+def test_concreteness_rules_injected_into_all_live_systems():
+    assert "生活类比" in CONCRETENESS_RULES
+    assert "规模推演" in CONCRETENESS_RULES
+    assert "80 字" in CONCRETENESS_RULES
+    assert "不转述替代" in CONCRETENESS_RULES
+    for system in (TUTOR_SYSTEM, EXERCISE_SYSTEM, CHECK_SYSTEM):
+        assert CONCRETENESS_RULES in system
+
+
+def test_exercise_schema_has_open_fields():
+    for field in ("task", "output_spec", "constraints", "hints", "level", "source_chunks", "source_annotations"):
+        assert field in EXERCISE_SCHEMA
+
+
+def test_exercise_system_requires_open_fields():
+    assert "task / output_spec / constraints / hints / level / source_chunks / source_annotations" in EXERCISE_SYSTEM
+    assert "缺字段会导致校验失败并重试" in EXERCISE_SYSTEM
+    assert "原文摘录" in EXERCISE_SYSTEM
+
+
+def test_tutor_system_anchored_to_corpus():
+    assert "引用原文摘录" in TUTOR_SYSTEM
+    assert "来源（path#标题 或 url）" in TUTOR_SYSTEM
+
+
+def test_check_system_anchored():
+    assert "doc_ref" in CHECK_SYSTEM
+    assert "原文锚点" in CHECK_SYSTEM
+
+
+def test_build_variant_messages_assembled():
+    msgs = build_variant_messages(
+        "课程文本",
+        {"question": "原题", "type": "open", "task": "原任务", "constraints": "原约束"},
+        "medium",
+        "函数",
+        "schema文本",
+    )
+    assert msgs[0]["role"] == "system"
+    assert "出一道 medium 难度的练习" in msgs[0]["content"]
+    user = msgs[1]["content"]
+    assert "原题信息" in user
+    assert "题目：原题" in user
+    assert "题型：open" in user
+    assert "任务：原任务" in user
+    assert "约束：原约束" in user
+    assert "同主题变体" in user
+    assert "保持难度与知识点" in user
+    assert "schema文本" in user
+
+
+def test_build_variant_messages_without_lesson():
+    msgs = build_variant_messages("", {"question": "q", "type": "code"}, "easy", None, "schema文本")
+    user = msgs[1]["content"]
+    assert "课程内容" not in user
+    assert "原题信息" in user
