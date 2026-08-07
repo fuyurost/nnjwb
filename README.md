@@ -92,3 +92,32 @@ AGPL-3.0，见 [LICENSE](LICENSE)。第三方库许可见 [THIRD_PARTY_LICENSES.
 - [oh-my-wikibro](https://github.com/fuyurost/oh-my-wikibro) —— 语料格式兼容。
 - Oh My Pi —— UI 设计理念。
 - Material Design 3 —— 视觉规范。
+
+## 学习区（Learning Zone）
+
+`nnjwb serve` / `nnjwb build` 成功后，工具会把该课程自动注册为一个「学习区」：记录课程标题、输出目录与语料路径，保存在用户目录的本机配置文件（`~/.nnjwb/config.json`）中，下次无需重新提问即可打开。
+
+向导首页在存在已注册学习区时，第一项变为「打开已有学习区（N）」：选择一个学习区后可以
+
+- **打开** —— 启动实时教学环境，复用该目录下已有的 `curriculum.json`（不重新生成）；
+- **删除该学习区** —— 只删除注册信息，绝不删除任何文件。
+
+## 开发者模式（nnjwb dev）
+
+`nnjwb dev` 进入开发者模式菜单：
+
+1. **查看当前配置** —— API Key 打码显示（只露首尾各 4 位）。
+2. **清空 API Key（一键）** —— 确认后立即清除本机保存的 Key。
+3. **学习区管理** —— 列出已注册学习区，可选择删除注册（不删文件）。
+4. **清理输出目录** —— 扫描当前目录下所有以 `out` 开头的目录（`out`、`out-real`、`out-serve` 等），按序号选择后确认删除；绝不触碰源码、测试或其他文件。
+5. **清空学习数据** —— 删除错误本（`error-book.json`）与考试会话（`sessions/`），仅删除已存在的路径；没有则提示「未找到学习数据」。
+6. **打印配置文件位置**。
+
+## API Key 本机存储
+
+在向导中输入 API Key 时可以确认保存到本机：
+
+- 位置：`~/.nnjwb/config.json`（可用环境变量 `NNJWB_CONFIG_DIR` 覆盖）。
+- 仅限本设备：Windows 下保存时用 `icacls` 收紧文件 ACL（仅当前用户可读写），且该目录位于用户目录、不在仓库内，Key 永远不会进入仓库或被分发。
+- 读取优先级：命令行参数 > `NNJWB_API_KEY` > `OPENAI_API_KEY` > 本机配置。
+- 再次进入向导时，API Key 提问会显示「本机已保存，直接回车使用」，回车即可沿用保存的 Key。

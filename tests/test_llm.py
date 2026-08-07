@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 
+from nnjwb import config
 from nnjwb.llm import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
@@ -16,6 +17,12 @@ from nnjwb.llm import (
 )
 
 MSG = [{"role": "user", "content": "hi"}]
+
+
+@pytest.fixture(autouse=True)
+def _isolated_config_dir(tmp_path, monkeypatch):
+    """隔离本机配置，避免真实 ~/.nnjwb 影响解析结果。"""
+    monkeypatch.setenv("NNJWB_CONFIG_DIR", str(tmp_path / "nnjwb-cfg"))
 
 
 def _ok(content="ok"):
@@ -170,6 +177,32 @@ def test_resolve_config_precedence(monkeypatch):
     monkeypatch.setenv("NNJWB_MODEL", "nnjwb-model")
     assert resolve_config()[2] == "nnjwb-model"
     assert resolve_config(model="cli-model")[2] == "cli-model"
+
+
+def test_resolve_config_falls_back_to_local_config(monkeypatch):
+    for var in ("NNJWB_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    config.set_api_key("local-key")
+    # 无 CLI 参数、无环境变量 → 命中本机配置
+    assert resolve_config()[0] == "local-key"
+    # CLI 参数仍然最高优先
+    assert resolve_config(api_key="cli-key")[0] == "cli-key"
+
+
+def test_resolve_config_env_wins_over_local_config(monkeypatch):
+    config.set_api_key("local-key")
+    monkeypatch.setenv("NNJWB_API_KEY", "env-key")
+    assert resolve_config()[0] == "env-key"
+    monkeypatch.delenv("NNJWB_API_KEY")
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    assert resolve_config()[0] == "openai-key"
+
+
+def test_resolve_config_ignores_local_key_when_no_config(monkeypatch):
+    for var in ("NNJWB_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    config.set_api_key("")  # 空配置等价于未保存
+    assert resolve_config()[0] is None
 
 
 # ---------------------------------------------------------------- list_models
