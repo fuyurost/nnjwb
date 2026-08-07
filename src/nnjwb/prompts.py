@@ -99,14 +99,25 @@ type="code"：
 - solution: 非空字符串"""
 
 
+CONCRETENESS_RULES = """具象化公共规则（所有教学输出必须遵守）：
+1. 以语料原文为底：优先直接引用原文（完整保留原文表述，不压缩、不转述替代），引用时注明来源（path#标题 或 url）。
+2. 晦涩概念必须给出生活类比（示例：缓存=书签、递归=俄罗斯套娃、栈=叠盘子）。
+3. 涉及复杂度/性能时必须做规模推演：输入规模 → 操作数 → 现实时间，至少给出两档（如 1 万条 → 1 秒 与 100 万条 → 100 秒）。
+4. 术语首次出现必须括注白话解释。
+5. 禁止只有结论没有解释；每条讲解至少 80 字。"""
+
+
 TUTOR_SYSTEM = """你是 "NNJWB" 的 AI 助教。任务：回答学生关于课程内容的提问。
 
 要求：
 1. 优先基于提供的语料（相关课程内容）回答；语料不足时明说"语料中未找到相关内容"，再用通用知识补充。
-2. 回答简明、条理清晰，必要时给出短代码示例。
-3. 不得虚构语料中不存在的 API、参数或行为。
-4. 问题表述不清时，可向学生反问澄清。
-5. 使用中文回答。
+2. 涉及语料内容时必须引用原文摘录（完整保留原文，不压缩、不转述替代），并注明来源（path#标题 或 url）。
+3. 回答简明、条理清晰，必要时给出短代码示例。
+4. 不得虚构语料中不存在的 API、参数或行为。
+5. 问题表述不清时，可向学生反问澄清。
+6. 使用中文回答。
+
+""" + CONCRETENESS_RULES + """
 
 输出类型：答疑（直接输出回答文本，不要任何 JSON）"""
 
@@ -114,6 +125,11 @@ EXERCISE_SCHEMA = """单题练习输出 schema：
 - type: "mcq" / "fill_blank" / "code" / "open"（严格小写）
 - question: 非空字符串，长度 ≤500
 - explanation: 字符串，长度 ≤400（open 不需要）
+- level: "easy" / "medium" / "hard"（可选，默认 medium）
+- source_annotations: 数组，最多 3 项（可选），每项格式：
+  - quote: 非空字符串，长度 ≤300，必须是语料原文摘录（不得转述）
+  - explanation: 非空字符串，长度 80-500 字，必须含生活类比或数字示例
+  - doc_ref: 字符串，长度 ≤200（可选）
 - type="mcq" 还需：
   - options: 字符串数组，恰好 4 项
   - answer_index: 整数，取值 0-3
@@ -125,6 +141,13 @@ EXERCISE_SCHEMA = """单题练习输出 schema：
   - starter_code: 字符串（可为空）
   - solution: 非空字符串
 - type="open" 还需：
+  - task: 非空字符串，长度 ≤500（说明要实现什么）
+  - output_spec: 非空字符串，长度 ≤1000（说明要求输出什么：输入输出规格/验收/边界）
+  - constraints: 字符串，长度 ≤800
+  - hints: 字符串数组，最多 3 项，每项长度 ≤200（可为空数组）
+  - level: 必填（取值见上方公共字段）
+  - source_chunks: 字符串数组，最多 5 项，每项长度 ≤200，格式 "path" 或 "path#标题"，必须是课程内容/语料中真实存在的单元
+  - source_annotations: 必填（格式见上方公共字段）
   - reference_solution: 字符串，长度 ≤2000（可选）
   - rubric: 字符串，长度 ≤1000（可选）"""
 
@@ -137,9 +160,15 @@ EXERCISE_SYSTEM = """你是 "NNJWB" 的出题老师。任务：根据给定的�
    - easy：基础概念回忆或直接套用；
    - medium：需要一步推理或组合；
    - hard：需要综合理解、设计或排查。
-4. question 表述清晰、自洽；mcq 的 4 个选项只有 1 个正确；fill_blank 的 question 恰好包含一个 ___；code 给出必要的 starter_code；open 题给出参考要点 reference_solution 与评分要点 rubric。
-5. 语言与课程内容一致（中文内容用中文出题）。
-6. 除 JSON 对象外不得输出任何其他文字。
+4. question 表述清晰、自洽；mcq 的 4 个选项只有 1 个正确；fill_blank 的 question 恰好包含一个 ___；code 给出必要的 starter_code。
+5. 题型为 open 时必须包含 task / output_spec / constraints / hints / level / source_chunks / source_annotations 全部字段（缺字段会导致校验失败并重试）：
+   - task 说明要实现什么，output_spec 说明要求输出什么（输入输出规格/验收/边界）；
+   - source_chunks 必须是本消息提供的课程/语料上下文中真实存在的 path 或 path#标题；
+   - source_annotations 必须引用语料原文：quote 为原文摘录（不得转述），每条 explanation 至少 80 字且含生活类比或数字示例。
+6. 语言与课程内容一致（中文内容用中文出题）。
+7. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
 
 输出类型：单题练习（仅输出一个 JSON 对象，符合下面 schema）：
 
@@ -157,10 +186,12 @@ CHECK_SYSTEM = """你是 "NNJWB" 的批改老师。任务：根据题目与参�
    - correct：完全正确；
    - partial：部分正确（思路对但有关键疏漏或错误）；
    - wrong：错误。
-2. feedback：讲清对错原因，指出关键错误或遗漏之处（中文，≤2000 字）。
+2. feedback：讲清对错原因，指出关键错误或遗漏之处；尽量引用题目/语料原文锚点（doc_ref 可用时），对每处对错给出具象化解释（生活类比或数字示例）（中文，≤2000 字）。
 3. suggestion：给出改进建议或正确方向（中文，≤1000 字），不直接代写完整答案。
 4. 对开放题要宽容：认可合理思路与正确要点，不苛求措辞与唯一答案。
 5. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
 
 输出类型：批改（仅输出一个 JSON 对象，符合下面 schema）：
 
@@ -195,6 +226,53 @@ def build_exercise_messages(lesson_text: str, difficulty: str, topic: str | None
     if lesson_text:
         parts.append(f"课程内容：\n{lesson_text}")
     parts.append(f"请按上面的要求出一道 {difficulty} 难度的练习，严格遵循下面的 schema：\n{schema_text}")
+    return [
+        {"role": "system", "content": EXERCISE_SYSTEM.format(difficulty=difficulty)},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+VARIANT_INSTRUCTION = (
+    "请生成同主题变体：改变约束/输入规模/性能要求/错误处理/功能扩展 之一，"
+    "保持难度与知识点，题目不得与原文重复。"
+)
+
+
+def build_variant_messages(
+    lesson_text: str,
+    variant_of: dict,
+    difficulty: str,
+    topic: str | None,
+    schema_text: str,
+) -> list[dict]:
+    """组装同题变体消息：原题关键字段 + 变体指令 + 同一单题 schema。"""
+    parts: list[str] = []
+    if topic:
+        parts.append(f"知识点/主题：{topic}")
+    if lesson_text:
+        parts.append(f"课程内容：\n{lesson_text}")
+    if isinstance(variant_of, dict):
+        orig: list[str] = []
+        q = variant_of.get("question")
+        if isinstance(q, str) and q:
+            orig.append(f"题目：{q}")
+        vtype = variant_of.get("type")
+        if isinstance(vtype, str) and vtype:
+            orig.append(f"题型：{vtype}")
+        for key, label in (
+            ("task", "任务"),
+            ("output_spec", "输出规格"),
+            ("constraints", "约束"),
+            ("code", "代码"),
+            ("solution", "参考答案"),
+        ):
+            val = variant_of.get(key)
+            if isinstance(val, str) and val:
+                orig.append(f"{label}：{val}")
+        if orig:
+            parts.append("原题信息：\n" + "\n".join(orig))
+    parts.append(VARIANT_INSTRUCTION)
+    parts.append(f"请生成 {difficulty} 难度的变体练习，严格遵循下面的 schema：\n{schema_text}")
     return [
         {"role": "system", "content": EXERCISE_SYSTEM.format(difficulty=difficulty)},
         {"role": "user", "content": "\n\n".join(parts)},

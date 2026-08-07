@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from .corpus import Unit
-from .curriculum import generate_live_exercise, strip_fences
+from .curriculum import generate_live_exercise, generate_live_variant, strip_fences
 from .prompts import (
     EXERCISE_SCHEMA,
     build_ask_messages,
@@ -312,11 +312,34 @@ class _Handler(BaseHTTPRequestHandler):
         if topic is not None and (not isinstance(topic, str) or not topic.strip()):
             self._send_error(400, "topic: 必须是非空字符串")
             return
+        variant_of = data.get("variant_of")
+        if variant_of is not None:
+            if not isinstance(variant_of, dict):
+                self._send_error(400, "variant_of: 必须是对象")
+                return
+            vq = variant_of.get("question")
+            if not isinstance(vq, str) or not vq.strip():
+                self._send_error(400, "variant_of.question: 必须是非空字符串")
+                return
+            vtype = variant_of.get("type")
+            if not isinstance(vtype, str) or not vtype.strip():
+                self._send_error(400, "variant_of.type: 必须是非空字符串")
+                return
+            for key in ("task", "output_spec", "constraints", "code", "solution"):
+                val = variant_of.get(key)
+                if val is not None and not isinstance(val, str):
+                    self._send_error(400, f"variant_of.{key}: 必须是字符串")
+                    return
         lesson_text = self._lesson_text(data.get("lesson_id"), topic)
         try:
-            exercise = generate_live_exercise(
-                lesson_text, difficulty, topic, self.server.ctx.chat_fn
-            )
+            if variant_of is not None:
+                exercise = generate_live_variant(
+                    lesson_text, variant_of, difficulty, topic, self.server.ctx.chat_fn
+                )
+            else:
+                exercise = generate_live_exercise(
+                    lesson_text, difficulty, topic, self.server.ctx.chat_fn
+                )
         except Exception as exc:
             self._send_error(500, _llm_error_message(exc))
             return

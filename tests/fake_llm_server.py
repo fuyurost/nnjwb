@@ -3,8 +3,9 @@
 独立运行：python tests/fake_llm_server.py  →  127.0.0.1:8099
 POST /v1/chat/completions 按 system prompt 中的输出类型标记路由：
 - 输出类型：单题练习 → 有状态轮换的单题 JSON（第 1 次 mcq、第 2 次 open、之后重复 mcq）
+- 同主题变体（携带单题练习 marker）→ 固定的合法变体 open 题 JSON（含新字段）
 - 输出类型：批改     → 固定的 partial 批改 JSON
-- 输出类型：答疑     → 纯文本回答（无 JSON）
+- 输出类型：答疑     → 纯文本回答（无 JSON，含 markdown）
 - 其他（课程生成）   → 固定的合法 curriculum JSON（内容通过 validate_curriculum，
   corpus_refs 可解析到 tests/fixtures/corpus.jsonl）。
 GET /__stats 返回各端点的累计请求数（用于 E2E 验证 serve 复用路径）。
@@ -137,9 +138,43 @@ FAKE_EXERCISE_MCQ = {
 
 FAKE_EXERCISE_OPEN = {
     "type": "open",
-    "question": "请用一句话解释变量是什么，并给一个赋值示例。",
+    "question": "请解释变量是什么，并给出一个赋值示例。",
+    "task": "解释「变量」这一概念，并写一行赋值代码。",
+    "output_spec": "输出一段中文解释（不超过 200 字）加一行可运行的 Python 赋值代码；解释需说明名字与对象的绑定关系。",
+    "constraints": "不得使用类与函数；代码必须能在 Python 3 中直接运行。",
+    "hints": ["可以从 count = 3 这种形式出发思考"],
+    "level": "medium",
+    "source_chunks": ["basics", "basics#重新绑定"],
+    "source_annotations": [
+        {
+            "quote": "变量是给对象起的名字。`=` 把右边的对象绑定到左边的名字。",
+            "explanation": "这句话把「变量」解释成「名字」，就像书架上贴着标签的盒子：名字（标签）指向对象（盒子里的东西）。例如 count = 3 相当于把标签 count 贴到装着 3 的盒子上，之后 print(count) 会输出 3。",
+            "doc_ref": "basics#变量与赋值",
+        }
+    ],
     "reference_solution": "变量是给对象起的名字；示例：x = 1",
     "rubric": "看是否提到命名与赋值",
+}
+
+# 变体请求（同主题变体）返回另一个合法 open 题；doc_ref 用 https 链接以便前端可点。
+FAKE_EXERCISE_OPEN_VARIANT = {
+    "type": "open",
+    "question": "请解释「重新绑定」与首次赋值的区别，并给出一个两次赋值的示例。",
+    "task": "说明重新赋值与首次赋值的区别，并写两行赋值代码演示。",
+    "output_spec": "输出一段中文解释（不超过 200 字）加两行 Python 赋值代码；解释需说明名字如何指向新对象。",
+    "constraints": "代码必须能在 Python 3 中直接运行；不得使用类。",
+    "hints": ["参考 x = 1 之后再执行 x = \"hi\" 会发生什么"],
+    "level": "medium",
+    "source_chunks": ["basics#重新绑定"],
+    "source_annotations": [
+        {
+            "quote": "重新赋值只是让名字指向新对象。",
+            "explanation": "类比书签：书签从一本书挪到另一本书，书签本身没有变，指向的书变了。x = 1 之后执行 x = \"hi\"，名字 x 仍是一个名字，但指向的对象从整数 1 换成字符串 \"hi\"，所以 print(x) 输出 hi。",
+            "doc_ref": "https://example.org/basics",
+        }
+    ],
+    "reference_solution": "重新赋值让名字指向新对象；示例：x = 1; x = \"hi\"",
+    "rubric": "看是否提到指向变化与对象切换",
 }
 
 # 通过 src/nnjwb/server.py:parse_check_result。
@@ -149,17 +184,22 @@ FAKE_CHECK_RESULT = {
     "suggestion": "补充一行 x = 1 的示例。",
 }
 
-# 答疑端点返回纯文本（不包 JSON）。
-FAKE_ASK_ANSWER = "变量是给对象起的名字，用 = 赋值：x = 1。"
+# 答疑端点返回纯文本（不包 JSON）；含 markdown 以验证前端渲染（加粗 / 链接）。
+FAKE_ASK_ANSWER = (
+    "变量是给对象起的**名字**，用 `=` 赋值：`x = 1`。\n\n"
+    "详细说明见[示例文档](https://example.org/basics)。"
+)
 
 _MARKER_EXERCISE = "输出类型：单题练习"
 _MARKER_CHECK = "输出类型：批改"
 _MARKER_ASK = "输出类型：答疑"
+# 同主题变体：变体请求同时携带单题练习 marker，须先于 _MARKER_EXERCISE 判断。
+_MARKER_VARIANT = "同主题变体"
 
 # 有状态路由：单题练习按调用次数轮换 1st=mcq / 2nd=open / 之后=mcq。
 _exercise_calls = 0
 # 请求统计（E2E 用 GET /__stats 验证 serve 复用路径不重新生成课程）。
-_stats = {"total": 0, "curriculum": 0, "exercise": 0, "check": 0, "ask": 0}
+_stats = {"total": 0, "curriculum": 0, "exercise": 0, "variant": 0, "check": 0, "ask": 0}
 
 
 def _next_exercise() -> str:
@@ -181,6 +221,17 @@ def _system_content(data) -> str:
     except AttributeError:
         pass
     return ""
+
+
+def _any_message_contains(data, needle: str) -> bool:
+    """判断任意消息内容是否包含指定文本（变体请求检测用）。"""
+    try:
+        for msg in data.get("messages") or []:
+            if isinstance(msg, dict) and needle in str(msg.get("content", "")):
+                return True
+    except AttributeError:
+        pass
+    return False
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -209,7 +260,10 @@ class _Handler(BaseHTTPRequestHandler):
             data = {}
         system = _system_content(data)
         _stats["total"] += 1
-        if _MARKER_EXERCISE in system:
+        if _any_message_contains(data, _MARKER_VARIANT):
+            _stats["variant"] += 1
+            content = json.dumps(FAKE_EXERCISE_OPEN_VARIANT, ensure_ascii=False)
+        elif _MARKER_EXERCISE in system:
             _stats["exercise"] += 1
             content = _next_exercise()
         elif _MARKER_CHECK in system:
