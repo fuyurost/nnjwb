@@ -155,6 +155,68 @@ def test_exercise_bad_difficulty_400(server_env):
     assert "difficulty" in json.loads(body)["error"]
 
 
+def test_exercise_with_variant(server_env):
+    server, base, _ = server_env
+    seen = []
+
+    def variant_chat(messages):
+        seen.append(messages)
+        return json.dumps(
+            {
+                "type": "open",
+                "question": "变体题：重新绑定是什么？",
+                "task": "解释重新绑定并给两行赋值代码。",
+                "output_spec": "输出中文解释加两行 Python 赋值代码。",
+                "constraints": "不得使用类。",
+                "hints": ["参考两次赋值"],
+                "level": "medium",
+                "source_chunks": ["basics#重新绑定"],
+                "source_annotations": [
+                    {
+                        "quote": "重新赋值只是让名字指向新对象。",
+                        "explanation": "类比书签。" + "详细解释。" * 20,
+                        "doc_ref": "https://example.org/basics",
+                    }
+                ],
+                "reference_solution": 'x = 1; x = "hi"',
+                "rubric": "看是否提到指向变化",
+            },
+            ensure_ascii=False,
+        )
+
+    server.ctx.chat_fn = variant_chat
+    status, body = _post(
+        f"{base}/api/exercise",
+        {
+            "lesson_id": "variables",
+            "difficulty": "medium",
+            "variant_of": {"question": "原题", "type": "open", "task": "原任务"},
+        },
+    )
+    assert status == 200
+    exercise = json.loads(body)["exercise"]
+    assert exercise["type"] == "open"
+    assert exercise["task"] == "解释重新绑定并给两行赋值代码。"
+    assert exercise["level"] == "medium"
+    assert seen and len(seen) == 1
+    rendered = seen[0][1]["content"]
+    assert "同主题变体" in rendered
+    assert "原题信息" in rendered
+    assert "原任务" in rendered
+
+
+def test_exercise_variant_of_invalid_400(server_env):
+    _server, base, _ = server_env
+    status, body = _post(f"{base}/api/exercise", {"variant_of": {"type": "open"}})
+    assert status == 400
+    assert "variant_of.question" in json.loads(body)["error"]
+    status, body = _post(
+        f"{base}/api/exercise", {"variant_of": {"question": "q", "type": 3}}
+    )
+    assert status == 400
+    assert "variant_of.type" in json.loads(body)["error"]
+
+
 def test_check_parsed(server_env):
     _server, base, _ = server_env
     status, body = _post(

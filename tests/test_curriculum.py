@@ -13,6 +13,7 @@ from nnjwb.curriculum import (
     build_excerpts,
     generate_curriculum,
     generate_live_exercise,
+    generate_live_variant,
     strip_fences,
     validate_curriculum,
     validate_exercise,
@@ -22,6 +23,29 @@ from nnjwb.curriculum import (
 
 def valid_curriculum():
     return copy.deepcopy(FAKE_CURRICULUM)
+
+
+def valid_open_exercise(**overrides):
+    """构造一个通过 validate_live_exercise 的结构化 open 题。"""
+    data = {
+        "type": "open",
+        "question": "解释变量是什么，并给一个赋值示例。",
+        "task": "解释「变量」概念并写一行赋值代码。",
+        "output_spec": "输出一段中文解释加一行可运行的 Python 赋值代码。",
+        "constraints": "不得使用类与函数。",
+        "hints": ["从 count = 3 出发思考"],
+        "level": "medium",
+        "source_chunks": ["basics", "basics#重新绑定"],
+        "source_annotations": [
+            {
+                "quote": "变量是给对象起的名字。",
+                "explanation": "类比：名字像贴标签的盒子。" + "详细解释。" * 20,
+                "doc_ref": "basics#变量与赋值",
+            }
+        ],
+    }
+    data.update(overrides)
+    return data
 
 
 # ---------------------------------------------------------------- approx_tokens
@@ -245,10 +269,14 @@ def test_validate_live_exercise_all_types():
     assert errors == []
     assert out == code
 
-    open_ = {"type": "open", "question": "解释概念", "reference_solution": "要点", "rubric": "评分"}
+    open_ = valid_open_exercise(reference_solution="要点", rubric="评分")
     out, errors = validate_live_exercise(open_)
     assert errors == []
-    assert out == open_
+    assert out["type"] == "open"
+    assert out["task"] == open_["task"]
+    assert out["output_spec"] == open_["output_spec"]
+    assert out["level"] == "medium"
+    assert out["source_annotations"][0]["quote"] == "变量是给对象起的名字。"
 
     # 未知键与 kind 被剥离
     out, errors = validate_live_exercise({**mcq, "extra": 1, "kind": "exercise"})
@@ -273,11 +301,118 @@ def test_validate_live_exercise_rejects_bad():
     )
     assert any("必须恰好包含一个 ___" in e for e in errors)
 
-    _, errors = validate_live_exercise({"type": "open", "question": "q", "rubric": "x" * 1001})
+    _, errors = validate_live_exercise(
+        valid_open_exercise(rubric="x" * 1001)
+    )
     assert any("rubric: 长度须 ≤1000" in e for e in errors)
 
-    _, errors = validate_live_exercise({"type": "open", "question": "q" * 501})
+    _, errors = validate_live_exercise(
+        valid_open_exercise(question="q" * 501)
+    )
     assert any("question: 长度须 ≤500" in e for e in errors)
+
+
+# ---------------------------------------------------------------- 开放题结构化字段
+
+
+def test_validate_live_open_defaults():
+    data = valid_open_exercise()
+    del data["hints"]
+    del data["level"]
+    out, errors = validate_live_exercise(data)
+    assert errors == []
+    assert out["hints"] == []
+    assert out["level"] == "medium"
+
+
+def test_validate_live_open_missing_task():
+    data = valid_open_exercise()
+    del data["task"]
+    _, errors = validate_live_exercise(data)
+    assert any("task: 必须是非空字符串" in e for e in errors)
+
+
+def test_validate_live_open_annotation_explanation_too_short():
+    data = valid_open_exercise()
+    data["source_annotations"][0]["explanation"] = "太短了"
+    _, errors = validate_live_exercise(data)
+    assert any("explanation: 长度须在 80-500 之间" in e for e in errors)
+
+
+def test_validate_live_open_hints_too_many():
+    data = valid_open_exercise(hints=["1", "2", "3", "4"])
+    _, errors = validate_live_exercise(data)
+    assert any("hints: 最多 3 项" in e for e in errors)
+
+
+def test_validate_live_open_source_chunks_too_many():
+    data = valid_open_exercise(source_chunks=["a", "b", "c", "d", "e", "f"])
+    _, errors = validate_live_exercise(data)
+    assert any("source_chunks: 最多 5 项" in e for e in errors)
+
+
+def test_validate_live_open_bad_level():
+    data = valid_open_exercise(level="extreme")
+    _, errors = validate_live_exercise(data)
+    assert any("level: 只能是 easy / medium / hard" in e for e in errors)
+
+
+def test_validate_live_open_bad_chunk_format():
+    data = valid_open_exercise(source_chunks=["#标题"])
+    _, errors = validate_live_exercise(data)
+    assert any("格式应为 path 或 path#标题" in e for e in errors)
+
+
+def test_validate_live_mcq_optional_level_and_annotations():
+    mcq = {
+        "type": "mcq",
+        "question": "q?",
+        "options": ["1", "2", "3", "4"],
+        "answer_index": 0,
+        "explanation": "e",
+        "level": "easy",
+        "source_annotations": [
+            {"quote": "原文", "explanation": "解释。" * 30, "doc_ref": "basics"}
+        ],
+    }
+    out, errors = validate_live_exercise(mcq)
+    assert errors == []
+    assert out["level"] == "easy"
+    assert out["source_annotations"][0]["doc_ref"] == "basics"
+
+
+def test_validate_live_mcq_bad_optional_level():
+    mcq = {
+        "type": "mcq",
+        "question": "q?",
+        "options": ["1", "2", "3", "4"],
+        "answer_index": 0,
+        "explanation": "e",
+        "level": "hardcore",
+    }
+    _, errors = validate_live_exercise(mcq)
+    assert any("level: 只能是 easy / medium / hard" in e for e in errors)
+
+
+def test_generate_live_variant_valid():
+    payload = json.dumps(valid_open_exercise(), ensure_ascii=False)
+    variant_of = {"question": "原题", "type": "open", "task": "原任务"}
+    exercise = generate_live_variant("课程内容", variant_of, "medium", "变量", lambda msgs: payload)
+    assert exercise["type"] == "open"
+    assert exercise["task"] == "解释「变量」概念并写一行赋值代码。"
+    assert exercise["level"] == "medium"
+
+
+def test_generate_live_variant_retries_then_raises():
+    calls = []
+
+    def bad_chat(messages):
+        calls.append(messages)
+        return "not json"
+
+    with pytest.raises(CurriculumError):
+        generate_live_variant("课程", {"question": "q", "type": "open"}, "easy", None, bad_chat)
+    assert len(calls) == 2
 
 
 def test_generate_live_exercise_valid():
@@ -291,9 +426,10 @@ def test_generate_live_exercise_valid():
 
 
 def test_generate_live_exercise_fenced_json():
-    payload = "```json\n" + json.dumps({"type": "open", "question": "解释", "reference_solution": "r"}) + "\n```"
+    payload = "```json\n" + json.dumps(valid_open_exercise(reference_solution="r")) + "\n```"
     exercise = generate_live_exercise("课程", "easy", None, lambda msgs: payload)
     assert exercise["type"] == "open"
+    assert exercise["level"] == "medium"
 
 
 def test_generate_live_exercise_retries_then_raises():
