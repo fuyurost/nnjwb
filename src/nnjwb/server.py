@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Callable
 
 from .corpus import Unit
-from .curriculum import generate_live_exercise, generate_live_variant, strip_fences
+from .curriculum import (
+    generate_live_exercise,
+    generate_live_variant,
+    strip_fences,
+    verify_quotes,
+)
 from .prompts import (
     EXERCISE_SCHEMA,
     build_ask_messages,
@@ -1186,7 +1191,14 @@ class _Handler(BaseHTTPRequestHandler):
         if not ok:
             self._send_error(500, "代码审查结果解析失败，请重试")
             return
-        self._send_json(200, {"review": review})
+        # 原文引用真实性校验：doc_ref 必须能解析到语料单元；无法解析的批注就地移除。
+        dropped_doc_refs = verify_quotes(review["annotations"], self.server.ctx.units)
+        if dropped_doc_refs:
+            print(
+                f"代码审查：丢弃 {dropped_doc_refs} 条无法解析 doc_ref 的批注",
+                file=sys.stderr,
+            )
+        self._send_json(200, {"review": review, "dropped_doc_refs": dropped_doc_refs})
 
     # ---- 4.6 大测验 ----
 

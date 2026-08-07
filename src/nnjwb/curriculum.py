@@ -39,6 +39,88 @@ def approx_tokens(text: str) -> int:
     return cjk + (len(text) - cjk) // 4
 
 
+def _unit_header(index: int, unit) -> str:
+    """单单元摘要头（索引为全局单元序号）。"""
+    return (
+        f'### unit {index} path="{unit.path}" title="{unit.title}" '
+        f"heading_path={json.dumps(unit.heading_path, ensure_ascii=False)}"
+    )
+
+
+def _per_unit_cap(position: int, max_tokens: int, per_unit_max_chars: int) -> int:
+    """批内第 position 个单元的摘录字符上限（随批增长收紧）。"""
+    return min(per_unit_max_chars, max(600, max_tokens // max(position, 1)))
+
+
+def partition_units(units, max_tokens: int, per_unit_max_chars: int = 4000) -> list[list]:
+    """把语料单元贪心分桶，每批摘要 token 量 ≈ ≤ max_tokens。
+
+    批内第 k 个单元的摘录字符上限 = min(per_unit_max_chars, max(600, max_tokens // k))，
+    随批增长逐步收紧；累计超出预算时回滚并新开一批。
+    每个单元恰好落入一个批次（任何单元都不被丢弃）。
+    """
+    batches: list[list] = []
+    current: list = []
+    current_tokens = 0
+    for i, unit in enumerate(units):
+        cap = _per_unit_cap(len(current) + 1, max_tokens, per_unit_max_chars)
+        cost = approx_tokens(_unit_header(i, unit)) + approx_tokens(unit.markdown[:cap])
+        if current and current_tokens + cost > max_tokens:
+            batches.append(current)
+            current = []
+            current_tokens = 0
+            cap = _per_unit_cap(1, max_tokens, per_unit_max_chars)
+            cost = approx_tokens(_unit_header(i, unit)) + approx_tokens(unit.markdown[:cap])
+        current.append(unit)
+        current_tokens += cost
+    if current:
+        batches.append(current)
+    return batches
+
+
+def build_batch_excerpts(
+    batch, start_index: int, max_tokens: int, per_unit_max_chars: int = 4000
+) -> str:
+    """渲染一个批次的语料摘要（逐单元截断规则与 partition_units 完全一致）。"""
+    parts: list[str] = []
+    for k, unit in enumerate(batch, 1):
+        cap = _per_unit_cap(k, max_tokens, per_unit_max_chars)
+        parts.append(f"{_unit_header(start_index + k - 1, unit)}\n{unit.markdown[:cap]}")
+    return "\n\n".join(parts)
+
+
+def _batch_stats(batch, site: str = "") -> dict:
+    """单批次的语料统计（build_messages 的 corpus_stats 用）。"""
+    return {
+        "site": site or (batch[0].site if batch else ""),
+        "n": len(batch),
+        "total_tokens": sum(approx_tokens(u.markdown) for u in batch),
+        "langs": ", ".join(
+            sorted({m.group(1) for u in batch for m in _LANG_RE.finditer(u.markdown)})
+        ),
+    }
+
+
+# 全覆盖分批的费用预估参数（保守上界）。
+_COVERAGE_PROMPT_OVERHEAD_TOKENS = 4000  # 每批 system/user 模板 + schema + 范例的固定开销
+_COVERAGE_OUTPUT_TOKENS_PER_LESSON = 2500  # 每课输出规模的保守上界
+
+
+def estimate_coverage_tokens(units, opts: dict) -> tuple[int, int]:
+    """预估全覆盖分批生成的输入/输出 token 量（用于生成前的费用确认）。"""
+    max_tokens = opts.get("max_context_tokens", 50000)
+    lessons_max = opts.get("lessons_max", 30)
+    batches = partition_units(units, max_tokens=max_tokens)
+    input_tokens = 0
+    start_index = 0
+    for batch in batches:
+        input_tokens += approx_tokens(build_batch_excerpts(batch, start_index, max_tokens))
+        start_index += len(batch)
+    input_tokens += _COVERAGE_PROMPT_OVERHEAD_TOKENS * len(batches)
+    output_tokens = lessons_max * len(batches) * _COVERAGE_OUTPUT_TOKENS_PER_LESSON
+    return input_tokens, output_tokens
+
+
 def build_excerpts(units, max_tokens: int = 50000) -> tuple[str, dict]:
     """按 token 预算生成语料摘要与统计信息。"""
     site = units[0].site if units else ""
@@ -55,10 +137,7 @@ def build_excerpts(units, max_tokens: int = 50000) -> tuple[str, dict]:
     parts: list[str] = []
     remaining = max_tokens
     for i, unit in enumerate(units):
-        header = (
-            f'### unit {i} path="{unit.path}" title="{unit.title}" '
-            f"heading_path={json.dumps(unit.heading_path, ensure_ascii=False)}"
-        )
+        header = _unit_header(i, unit)
         excerpt = unit.markdown[:per_unit]
         cost = approx_tokens(header) + approx_tokens(excerpt)
         if remaining < cost:
@@ -106,6 +185,69 @@ def resolve_lesson_refs(lesson: dict, units) -> int:
             break
     lesson["references"] = references
     return len(dropped)
+
+
+def verify_quotes(annotations: list, units, quote_required: bool = False) -> int:
+    """校验批注引用的真实性，就地移除无效项并返回移除数。
+
+    - doc_ref（"path" 或 "path#标题"）必须能解析到语料单元（针对全部单元解析）；
+    - quote 存在时，折叠空白后必须是目标单元原文的子串，否则移除；
+    - quote_required=True（开放题 source_annotations，schema 要求 quote）时，
+      doc_ref 缺失同样视为无效；quote_required=False（代码审查批注，doc_ref 允许 null）时，
+      缺失/为 null 的 doc_ref 直接保留。
+    """
+    invalid = 0
+    if not isinstance(annotations, list):
+        return 0
+    kept: list[dict] = []
+    for ann in annotations:
+        if not isinstance(ann, dict):
+            invalid += 1
+            continue
+        doc_ref = ann.get("doc_ref")
+        has_doc_ref = isinstance(doc_ref, str) and bool(doc_ref.strip())
+        unit = None
+        if has_doc_ref:
+            resolved, _dropped = resolve_refs([doc_ref], units)
+            unit = resolved[0] if resolved else None
+            if unit is None:
+                invalid += 1  # doc_ref 给出了但无法解析 → 无效
+                continue
+        quote = ann.get("quote")
+        has_quote = isinstance(quote, str) and bool(quote.strip())
+        if has_quote:
+            if unit is None:
+                invalid += 1  # 有 quote 但缺少 doc_ref → 无法锚定
+                continue
+            quote_norm = " ".join(quote.split())
+            unit_norm = " ".join(unit.markdown.split())
+            if quote_norm not in unit_norm:
+                invalid += 1
+                continue
+        elif not has_doc_ref and quote_required:
+            invalid += 1  # source_annotations 要求 doc_ref
+            continue
+        kept.append(ann)
+    if len(kept) != len(annotations):
+        annotations[:] = kept
+    return invalid
+
+
+def verify_source_annotations(lesson: dict, units) -> int:
+    """校验一课中所有 source_annotations 的原文引用真实性；返回无效条数。
+
+    无效项（doc_ref 无法解析 / quote 不在原文中 / 缺 doc_ref）就地移除；
+    某步的全部批注都被移除时，删除该步的 source_annotations 键。
+    """
+    invalid = 0
+    for step in lesson.get("steps", []):
+        anns = step.get("source_annotations")
+        if not isinstance(anns, list) or not anns:
+            continue
+        invalid += verify_quotes(anns, units, quote_required=True)
+        if not anns:
+            step.pop("source_annotations", None)
+    return invalid
 
 
 def validate_curriculum(
@@ -596,5 +738,139 @@ def generate_curriculum(units, opts: dict, chat_fn) -> tuple[dict, int]:
         for lesson in curriculum["lessons"]:
             if "references" not in lesson:
                 dropped_total += resolve_lesson_refs(lesson, units)
+            verify_source_annotations(lesson, units)
         return curriculum, dropped_total
     raise CurriculumError(errors)
+
+
+def _dedupe_lessons(lessons: list[dict]) -> tuple[list[dict], int]:
+    """按精确 id 与归一化标题（折叠空白、小写）去重，保留首次出现；返回 (保留, 丢弃数)。"""
+    seen_ids: set[str] = set()
+    seen_titles: set[str] = set()
+    kept: list[dict] = []
+    dropped = 0
+    for lesson in lessons:
+        lid = lesson.get("id", "")
+        ntitle = " ".join((lesson.get("title") or "").lower().split())
+        if lid in seen_ids or (ntitle and ntitle in seen_titles):
+            dropped += 1
+            continue
+        seen_ids.add(lid)
+        if ntitle:
+            seen_titles.add(ntitle)
+        kept.append(lesson)
+    return kept, dropped
+
+
+def generate_curriculum_coverage(units, opts: dict, chat_fn) -> tuple[dict, int, dict]:
+    """分批全覆盖生成课程大纲。
+
+    语料按 max_context_tokens 预算分成多批，逐批调用 chat_fn 生成并校验
+    （每批失败重试一次，两次失败抛 CurriculumError 并指明批次）；
+    合并全部课程后按 id / 归一化标题去重、整体校验、引用解析（针对全部单元）、
+    原文引用真实性校验。
+    返回 (curriculum, 丢弃的 corpus_refs 数, stats)；stats 含
+    batches / units_covered / lessons_total / invalid_annotations。
+    """
+    max_tokens = opts.get("max_context_tokens", 50000)
+    lessons_max = opts.get("lessons_max", 30)
+    exercises_per_lesson = opts.get("exercises_per_lesson", 4)
+    site = units[0].site if units else ""
+    title = opts.get("title") or site or "技术课程"
+    batches = partition_units(units, max_tokens=max_tokens)
+    n_batches = len(batches)
+    if n_batches == 0:
+        raise CurriculumError(["语料为空，无法生成课程"])
+    all_lessons: list[dict] = []
+    batch_curricula: list[dict] = []
+    for k, batch in enumerate(batches, 1):
+        start_index = sum(len(b) for b in batches[: k - 1])
+        excerpts = build_batch_excerpts(batch, start_index, max_tokens)
+        stats = _batch_stats(batch, site=site)
+        messages = build_messages(stats, excerpts, title, opts)
+        messages[-1] = {
+            **messages[-1],
+            "content": messages[-1]["content"]
+            + f"\n\n本次为分批生成第 {k}/{n_batches} 批："
+            f"请为本批语料单元设计教学大纲（2-{lessons_max} 课），题目与讲解必须基于本批语料。",
+        }
+        errors: list[str] = []
+        ok = False
+        for _attempt in range(2):
+            content = chat_fn(messages)
+            content = strip_fences(content)
+            try:
+                data = json.loads(content)
+            except json.JSONDecodeError as exc:
+                errors = [f"JSON 解析失败: {exc}"]
+                messages = messages + [
+                    {
+                        "role": "user",
+                        "content": "你的输出未通过校验，错误如下，请修正后重新输出完整 JSON：\n"
+                        + "\n".join(errors),
+                    }
+                ]
+                continue
+            curriculum, errs = validate_curriculum(
+                data,
+                lessons_max=lessons_max,
+                exercises_per_lesson=exercises_per_lesson,
+            )
+            if errs:
+                errors = errs
+                messages = messages + [
+                    {
+                        "role": "user",
+                        "content": "你的输出未通过校验，错误如下，请修正后重新输出完整 JSON：\n"
+                        + "\n".join(errs),
+                    }
+                ]
+                continue
+            all_lessons.extend(curriculum["lessons"])
+            batch_curricula.append(curriculum)
+            ok = True
+            break
+        if not ok:
+            raise CurriculumError([f"第 {k}/{n_batches} 批生成失败"] + errors)
+    kept, dropped_dupes = _dedupe_lessons(all_lessons)
+    if dropped_dupes:
+        print(f"批量生成去重：丢弃 {dropped_dupes} 个重复课程", file=sys.stderr)
+    whole: dict = {"title": title, "lessons": kept}
+    subtitle = next(
+        (
+            c.get("subtitle")
+            for c in batch_curricula
+            if isinstance(c.get("subtitle"), str) and c.get("subtitle")
+        ),
+        None,
+    )
+    if subtitle:
+        whole["subtitle"] = subtitle
+    whole["tech"] = next(
+        (
+            c.get("tech")
+            for c in batch_curricula
+            if isinstance(c.get("tech"), str) and c.get("tech")
+        ),
+        "技术课程",
+    )
+    curriculum, errs = validate_curriculum(
+        whole,
+        lessons_max=min(300, lessons_max * n_batches),
+        exercises_per_lesson=exercises_per_lesson,
+    )
+    if errs:
+        raise CurriculumError(errs)
+    dropped_total = 0
+    invalid_annotations = 0
+    for lesson in curriculum["lessons"]:
+        if "references" not in lesson:
+            dropped_total += resolve_lesson_refs(lesson, units)
+        invalid_annotations += verify_source_annotations(lesson, units)
+    stats = {
+        "batches": n_batches,
+        "units_covered": len(units),
+        "lessons_total": len(curriculum["lessons"]),
+        "invalid_annotations": invalid_annotations,
+    }
+    return curriculum, dropped_total, stats

@@ -501,13 +501,66 @@ def test_review_valid_json_200(review_server_env):
     _server, base = review_server_env
     status, body = _post(f"{base}/api/review", {"code": SNIPPET})
     assert status == 200
-    review = json.loads(body)["review"]
-    assert len(review["annotations"]) == 2
-    assert review["annotations"][0]["type"] == "complexity"
-    assert review["annotations"][0]["line"] == 3
-    assert review["annotations"][1]["type"] == "error"
+    data = json.loads(body)
+    review = data["review"]
+    # doc_ref "https://example.org/basics" 无法解析到语料单元 → 被移除；
+    # "functions#函数" 可解析 → 保留
+    assert data["dropped_doc_refs"] == 1
+    assert len(review["annotations"]) == 1
+    assert review["annotations"][0]["type"] == "error"
+    assert review["annotations"][0]["line"] == 4
+    assert review["annotations"][0]["doc_ref"] == "functions#函数"
     assert "# [修正点 1]" in review["fixed_code"]
     assert len(review["complexity"]) >= 2
+
+
+def test_review_drops_unresolvable_doc_ref(review_server_env):
+    server, base = review_server_env
+
+    def chat(messages):
+        return json.dumps(
+            {
+                "annotations": [
+                    {
+                        "line": 1,
+                        "type": "explain",
+                        "title": "t",
+                        "text": "x" * 100,
+                        "concrete_explanation": "c",
+                        "doc_ref": "basics",
+                    },
+                    {
+                        "line": 2,
+                        "type": "error",
+                        "title": "t",
+                        "text": "y" * 100,
+                        "concrete_explanation": "c",
+                        "doc_ref": "ghost/unit",
+                    },
+                    {
+                        "line": 3,
+                        "type": "error",
+                        "title": "t",
+                        "text": "z" * 100,
+                        "concrete_explanation": "c",
+                        "doc_ref": None,
+                    },
+                ],
+                "fixed_code": "print(1)",
+                "complexity": [
+                    {"scale": "1", "ops": "2", "time": "3"},
+                    {"scale": "4", "ops": "5", "time": "6"},
+                ],
+            },
+            ensure_ascii=False,
+        )
+
+    server.ctx.chat_fn = chat
+    status, body = _post(f"{base}/api/review", {"code": "print(1)"})
+    assert status == 200
+    data = json.loads(body)
+    assert data["dropped_doc_refs"] == 1
+    assert [a["doc_ref"] for a in data["review"]["annotations"]] == ["basics", None]
 
 
 def test_review_auto_detect_language_and_context(review_server_env):

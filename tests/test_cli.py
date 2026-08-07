@@ -35,6 +35,15 @@ def curriculum_json():
     return json.dumps(FAKE_CURRICULUM, ensure_ascii=False)
 
 
+def batch_curriculum_json(k):
+    """第 k 批的课程 JSON：id/title 带批号，避免跨批去重。"""
+    c = json.loads(curriculum_json())
+    for lesson in c["lessons"]:
+        lesson["id"] = f"b{k}-{lesson['id']}"
+        lesson["title"] = f"第{k}批-{lesson['title']}"
+    return json.dumps(c, ensure_ascii=False)
+
+
 def _streams(result):
     return (result.stdout or "") + (result.stderr or "")
 
@@ -127,6 +136,183 @@ def test_build_quiet_suppresses_summary(fixtures_dir, tmp_path, monkeypatch):
     assert (tmp_path / "out" / "index.html").exists()
 
 
+# ---------------------------------------------------------------- --coverage 分批生成
+
+
+def test_build_coverage_flow(fixtures_dir, tmp_path, monkeypatch):
+    calls = []
+
+    def fake_chat(messages, **kwargs):
+        calls.append(messages)
+        return batch_curriculum_json(len(calls))
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    monkeypatch.setattr("nnjwb.cli.typer.confirm", lambda *a, **kw: True)
+    out_dir = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        [
+            "build",
+            str(fixtures_dir / "corpus.jsonl"),
+            "--out",
+            str(out_dir),
+            "--coverage",
+            "--max-context-tokens",
+            "10",
+        ],
+    )
+    assert result.exit_code == 0, _streams(result)
+    stdout = _streams(result)
+    assert "预计输入约" in stdout  # 费用预估
+    assert "分批: 4 批 · 覆盖单元 4/4" in stdout
+    assert "课程数: 8" in stdout
+    assert len(calls) == 4  # 每批一次 LLM 调用
+    saved = json.loads((out_dir / "curriculum.json").read_text(encoding="utf-8"))
+    assert len(saved["lessons"]) == 8
+
+
+def test_build_coverage_yes_skips_confirm(fixtures_dir, tmp_path, monkeypatch):
+    calls = []
+
+    def fake_chat(messages, **kwargs):
+        calls.append(messages)
+        return batch_curriculum_json(len(calls))
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+
+    def boom(*a, **kw):
+        raise AssertionError("confirm 不应被调用（--yes）")
+
+    monkeypatch.setattr("nnjwb.cli.typer.confirm", boom)
+    result = runner.invoke(
+        app,
+        [
+            "build",
+            str(fixtures_dir / "corpus.jsonl"),
+            "--out",
+            str(tmp_path / "out"),
+            "--coverage",
+            "--max-context-tokens",
+            "10",
+            "--yes",
+        ],
+    )
+    assert result.exit_code == 0, _streams(result)
+    assert "预计输入约" in _streams(result)
+    assert len(calls) == 4
+
+
+def test_build_coverage_confirm_declined_aborts(fixtures_dir, tmp_path, monkeypatch):
+    calls = []
+
+    def fake_chat(messages, **kwargs):
+        calls.append(messages)
+        return curriculum_json()
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    monkeypatch.setattr("nnjwb.cli.typer.confirm", lambda *a, **kw: False)
+    out_dir = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        ["build", str(fixtures_dir / "corpus.jsonl"), "--out", str(out_dir), "--coverage"],
+    )
+    assert result.exit_code == 0
+    assert calls == []  # 拒绝后不调用 LLM
+    assert not (out_dir / "curriculum.json").exists()
+
+
+# ---------------------------------------------------------------- 语料哈希缓存
+
+
+def test_build_cache_hit_reuses_without_llm(fixtures_dir, tmp_path, monkeypatch):
+    calls = []
+
+    def fake_chat(messages, **kwargs):
+        calls.append(messages)
+        return curriculum_json()
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    out_dir = tmp_path / "out"
+    r1 = runner.invoke(app, ["build", str(fixtures_dir / "corpus.jsonl"), "--out", str(out_dir)])
+    assert r1.exit_code == 0, _streams(r1)
+    assert len(calls) == 1
+    assert (out_dir / ".nnjwb-cache.json").exists()
+    # 语料与选项未变 → 复用，不再调用 LLM
+    r2 = runner.invoke(app, ["build", str(fixtures_dir / "corpus.jsonl"), "--out", str(out_dir)])
+    assert r2.exit_code == 0, _streams(r2)
+    assert "语料未变化，复用已有课程（0 token）" in _streams(r2)
+    assert len(calls) == 1
+
+
+def test_build_cache_miss_on_corpus_change(fixtures_dir, tmp_path, monkeypatch):
+    calls = []
+
+    def fake_chat(messages, **kwargs):
+        calls.append(messages)
+        return curriculum_json()
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    corpus_file = fixtures_dir / "corpus.jsonl"
+    out_dir = tmp_path / "out"
+    r1 = runner.invoke(app, ["build", str(corpus_file), "--out", str(out_dir)])
+    assert r1.exit_code == 0, _streams(r1)
+    assert len(calls) == 1
+    # 语料字节变化 → key 变化 → 重新生成
+    modified = tmp_path / "corpus.jsonl"
+    modified.write_text(corpus_file.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    r2 = runner.invoke(app, ["build", str(modified), "--out", str(out_dir)])
+    assert r2.exit_code == 0, _streams(r2)
+    assert len(calls) == 2
+    assert "语料未变化" not in _streams(r2)
+
+
+def test_build_cache_no_cache_flag(fixtures_dir, tmp_path, monkeypatch):
+    calls = []
+
+    def fake_chat(messages, **kwargs):
+        calls.append(messages)
+        return curriculum_json()
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    out_dir = tmp_path / "out"
+    r1 = runner.invoke(app, ["build", str(fixtures_dir / "corpus.jsonl"), "--out", str(out_dir)])
+    assert r1.exit_code == 0, _streams(r1)
+    assert len(calls) == 1
+    r2 = runner.invoke(
+        app,
+        ["build", str(fixtures_dir / "corpus.jsonl"), "--out", str(out_dir), "--no-cache"],
+    )
+    assert r2.exit_code == 0, _streams(r2)
+    assert len(calls) == 2
+
+
+def test_build_coverage_cache_hit(fixtures_dir, tmp_path, monkeypatch):
+    calls = []
+
+    def fake_chat(messages, **kwargs):
+        calls.append(messages)
+        return batch_curriculum_json(len(calls))
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    out_dir = tmp_path / "out"
+    args = [
+        "build",
+        str(fixtures_dir / "corpus.jsonl"),
+        "--out",
+        str(out_dir),
+        "--coverage",
+        "--max-context-tokens",
+        "10",
+    ]
+    r1 = runner.invoke(app, args + ["--yes"])
+    assert r1.exit_code == 0, _streams(r1)
+    assert len(calls) == 4
+    r2 = runner.invoke(app, args + ["--yes"])
+    assert r2.exit_code == 0, _streams(r2)
+    assert "语料未变化，复用已有课程（0 token）" in _streams(r2)
+    assert len(calls) == 4  # 未再调用 LLM
+
+
 # ---------------------------------------------------------------- 版本 / clamp
 
 
@@ -190,6 +376,9 @@ def test_build_help_shows_50000_default():
     result = runner.invoke(app, ["build", "--help"])
     assert result.exit_code == 0
     assert "50000" in result.output
+    assert "--coverage" in result.output
+    assert "--yes" in result.output
+    assert "--no-cache" in result.output
 
 
 # ---------------------------------------------------------------- serve

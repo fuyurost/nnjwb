@@ -24,6 +24,7 @@ GET /__stats 返回各端点的累计请求数（用于 E2E 验证 serve 复用�
 from __future__ import annotations
 
 import json
+import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HOST = "127.0.0.1"
@@ -448,6 +449,32 @@ def _system_content(data) -> str:
     return ""
 
 
+# 全覆盖分批生成的批号标记（curriculum.py 在 user prompt 追加 "本次为分批生成第 k/n 批"）。
+_BATCH_RE = re.compile(r"第 (\d+)/(\d+) 批")
+
+
+def _batch_number(data) -> int:
+    """从 user 消息解析分批批号；非分批生成返回 0。"""
+    try:
+        for msg in data.get("messages") or []:
+            if isinstance(msg, dict) and msg.get("role") == "user":
+                m = _BATCH_RE.search(str(msg.get("content", "")))
+                if m:
+                    return int(m.group(1))
+    except AttributeError:
+        pass
+    return 0
+
+
+def _curriculum_for_batch(k: int) -> str:
+    """第 k 批的课程 JSON：lesson id 与标题带批号，使批量拼接与去重可观测。"""
+    cur = json.loads(json.dumps(FAKE_CURRICULUM, ensure_ascii=False))
+    for lesson in cur["lessons"]:
+        lesson["id"] = f"b{k}-{lesson['id']}"
+        lesson["title"] = f"第{k}批-{lesson['title']}"
+    return json.dumps(cur, ensure_ascii=False)
+
+
 def _any_message_contains(data, needle: str) -> bool:
     """判断任意消息内容是否包含指定文本（变体请求检测用）。"""
     try:
@@ -530,9 +557,11 @@ class _Handler(BaseHTTPRequestHandler):
             _stats["ask"] += 1
             content = FAKE_ASK_ANSWER
         else:
-            # 课程生成：无输出类型标记 → 固定合法 curriculum。
+            # 课程生成：无输出类型标记 → 固定合法 curriculum；
+            # 分批生成时按批号回显 id/标题（b{k}-variables 等），让拼接与去重可观测。
             _stats["curriculum"] += 1
-            content = json.dumps(FAKE_CURRICULUM, ensure_ascii=False)
+            k = _batch_number(data)
+            content = _curriculum_for_batch(k) if k else json.dumps(FAKE_CURRICULUM, ensure_ascii=False)
         payload = {"choices": [{"message": {"content": content}}]}
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
