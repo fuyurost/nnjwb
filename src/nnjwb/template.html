@@ -625,6 +625,135 @@ body.drawer-open { overflow: hidden; }
 .err-time { font-size: 12px; color: var(--md-on-surface-variant); }
 .empty-tip { color: var(--md-on-surface-variant); font-size: 14px; padding: 18px 4px; }
 
+/* 批注式代码审查（4.2） */
+.review-input-card {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-md);
+  padding: 16px 18px;
+  background: var(--md-surface);
+  box-shadow: var(--md-elevation-1);
+}
+.review-field { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.review-input-card label { font-size: 14px; color: var(--md-on-surface-variant); }
+.review-code-input {
+  width: 100%;
+  min-height: 180px;
+  padding: 12px 14px;
+  border: 1px solid var(--md-outline);
+  border-radius: var(--md-shape-sm);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+  resize: vertical;
+  margin-bottom: 12px;
+}
+.review-question-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--md-outline);
+  border-radius: var(--md-shape-sm);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 14px;
+  margin-bottom: 14px;
+}
+.review-input-card .progress { margin-top: 4px; }
+.review-results { margin-top: 8px; }
+.review-section-title { font-size: 16px; font-weight: 600; margin: 22px 0 8px; }
+.review-code {
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--md-shape-sm);
+  padding: 8px 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.review-line { display: flex; align-items: flex-start; padding: 0 10px; }
+.review-line.annotated { background: rgba(103, 80, 164, 0.16); }
+.review-line-num {
+  display: inline-block;
+  min-width: 42px;
+  text-align: right;
+  padding-right: 14px;
+  color: #8b949e;
+  user-select: none;
+  flex-shrink: 0;
+  font-family: var(--mono);
+}
+.review-line code {
+  color: #e6edf3;
+  white-space: pre;
+  font-family: var(--mono);
+  flex: 1;
+  min-width: 0;
+}
+.review-chips { display: inline-flex; gap: 4px; margin-left: 10px; align-items: center; flex-shrink: 0; }
+.review-chip {
+  border: none;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 17px;
+  padding: 0 8px;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.review-chip:hover { filter: brightness(0.92); }
+.review-chip.explain { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.review-chip.error { background: var(--md-error); color: #FFFFFF; }
+.review-chip.improve { background: #FDE7B6; color: #7A5B00; }
+.review-chip.complexity { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.review-annotations { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.review-ann-card {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-md);
+  padding: 12px 16px;
+  background: var(--md-surface);
+}
+.review-ann-card.flash { animation: review-flash 1.2s ease; }
+@keyframes review-flash {
+  0% { box-shadow: 0 0 0 2px var(--md-primary); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
+.review-ann-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+.review-ann-title { font-weight: 600; font-size: 15px; }
+.review-ann-line { margin-left: auto; font-size: 12px; color: var(--md-on-surface-variant); font-family: var(--mono); }
+.review-ann-concrete {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--md-primary);
+  background: var(--md-surface-container-low);
+  border-radius: 0 var(--md-shape-sm) var(--md-shape-sm) 0;
+  font-size: 13px;
+}
+.annotation-docref-plain { font-size: 12.5px; color: var(--md-on-surface-variant); margin-top: 8px; }
+.review-fixed-code {
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--md-shape-sm);
+  padding: 12px 14px;
+  overflow-x: auto;
+  margin: 0;
+}
+.review-fixed-code code { font-family: var(--mono); font-size: 13px; line-height: 1.65; }
+.review-fix-note { font-size: 12.5px; color: var(--md-on-surface-variant); margin: -2px 0 10px; }
+.review-cx-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.review-cx-table th, .review-cx-table td {
+  border: 1px solid var(--md-outline-variant);
+  padding: 8px 12px;
+  text-align: left;
+}
+.review-cx-table th { background: var(--md-surface-container-low); font-weight: 600; }
+.review-cx-table td { font-family: var(--mono); }
+.review-again-row { margin: 18px 0 4px; }
+
 @media (max-width: 860px) {
   #app { flex-direction: column; }
   #sidebar {
@@ -912,6 +1041,9 @@ body.drawer-open { overflow: hidden; }
     if (h.indexOf("#/lesson/") === 0) {
       return { name: "lesson", id: decodeURIComponent(h.slice(9)) };
     }
+    if (LIVE && h.indexOf("#/review-code") === 0) {
+      return { name: "review-code" };
+    }
     if (h.indexOf("#/review") === 0) {
       return { name: "review" };
     }
@@ -940,6 +1072,7 @@ body.drawer-open { overflow: hidden; }
       h += '</a>';
     }
     if (LIVE) {
+      h += '<a class="nav-link" href="#/review-code">代码审查</a>';
       h += '<a class="nav-link" href="#/exam">考试</a>';
       h += '<a class="nav-link" href="#/errors">错题本</a>';
     }
@@ -1954,6 +2087,321 @@ body.drawer-open { overflow: hidden; }
     window.scrollTo(0, 0);
   }
 
+  /* ---- 批注式代码审查（4.2） ---- */
+
+  function reviewTypeLabel(t) {
+    if (t === "error") return "纠错";
+    if (t === "improve") return "改进";
+    if (t === "complexity") return "复杂度";
+    return "讲解";
+  }
+
+  function renderReviewCode(main) {
+    var content = document.createElement("div");
+    content.className = "content";
+    main.innerHTML = "";
+    main.appendChild(content);
+
+    var h1 = document.createElement("h1");
+    h1.className = "page-title";
+    h1.textContent = "代码审查";
+    content.appendChild(h1);
+    var sub = document.createElement("p");
+    sub.className = "page-subtitle";
+    sub.textContent = "粘贴代码，AI 按行批注（讲解 / 纠错 / 改进 / 复杂度），并给出修正版与复杂度规模推演。";
+    content.appendChild(sub);
+
+    var inputCard = document.createElement("div");
+    inputCard.className = "review-input-card";
+
+    var langRow = document.createElement("div");
+    langRow.className = "review-field";
+    var langLabel = document.createElement("label");
+    langLabel.setAttribute("for", "review-lang");
+    langLabel.textContent = "语言";
+    var langSelect = document.createElement("select");
+    langSelect.className = "select";
+    langSelect.id = "review-lang";
+    var langChoices = [
+      ["auto", "自动检测"],
+      ["python", "Python"],
+      ["javascript", "JavaScript"],
+      ["go", "Go"],
+      ["rust", "Rust"],
+      ["java", "Java"],
+      ["cpp", "C++"]
+    ];
+    for (var c = 0; c < langChoices.length; c++) {
+      var optEl = document.createElement("option");
+      optEl.value = langChoices[c][0];
+      optEl.textContent = langChoices[c][1];
+      if (langChoices[c][0] === "auto") optEl.selected = true;
+      langSelect.appendChild(optEl);
+    }
+    langRow.appendChild(langLabel);
+    langRow.appendChild(langSelect);
+    inputCard.appendChild(langRow);
+
+    var codeLabel = document.createElement("label");
+    codeLabel.setAttribute("for", "review-code");
+    codeLabel.textContent = "待审查代码";
+    var codeArea = document.createElement("textarea");
+    codeArea.className = "review-code-input";
+    codeArea.id = "review-code";
+    codeArea.placeholder = "粘贴要审查的代码…";
+    codeArea.spellcheck = false;
+    inputCard.appendChild(codeLabel);
+    inputCard.appendChild(codeArea);
+
+    var qLabel = document.createElement("label");
+    qLabel.setAttribute("for", "review-question");
+    qLabel.textContent = "题目 / 背景（可选）";
+    var qInput = document.createElement("input");
+    qInput.type = "text";
+    qInput.className = "review-question-input";
+    qInput.id = "review-question";
+    qInput.placeholder = "例如：把列表每个元素翻倍";
+    inputCard.appendChild(qLabel);
+    inputCard.appendChild(qInput);
+
+    var progress = document.createElement("div");
+    progress.className = "progress hidden";
+    progress.id = "review-progress";
+    inputCard.appendChild(progress);
+
+    var submitBtn = document.createElement("button");
+    submitBtn.type = "button";
+    submitBtn.className = "btn primary";
+    submitBtn.id = "btn-review-submit";
+    submitBtn.textContent = "开始审查";
+    inputCard.appendChild(submitBtn);
+    content.appendChild(inputCard);
+
+    var results = document.createElement("div");
+    results.className = "review-results hidden";
+    results.id = "review-results";
+    content.appendChild(results);
+
+    submitBtn.addEventListener("click", function () {
+      reviewSubmit(codeArea, langSelect, qInput, submitBtn, progress, results);
+    });
+
+    content.appendChild(footerEl());
+    window.scrollTo(0, 0);
+  }
+
+  function reviewSubmit(codeArea, langSelect, qInput, btn, progress, resultsBox) {
+    var code = codeArea.value;
+    if (!code.trim()) {
+      snackbar("请先粘贴要审查的代码");
+      codeArea.focus();
+      return;
+    }
+    if (code.length > 20000) {
+      snackbar("代码不能超过 20000 字符");
+      return;
+    }
+    btn.disabled = true;
+    progress.classList.remove("hidden");
+    resultsBox.classList.add("hidden");
+    apiPost("/api/review", {
+      code: code,
+      language: langSelect.value,
+      question: qInput.value.trim() || null
+    }, function (res) {
+      btn.disabled = false;
+      progress.classList.add("hidden");
+      if (res.error) return;
+      if (!res.review) {
+        snackbar("审查失败：返回数据不完整");
+        return;
+      }
+      renderReviewResults(resultsBox, code, res.review);
+      resultsBox.classList.remove("hidden");
+      highlightScope(resultsBox);
+      resultsBox.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  function renderReviewResults(box, originalCode, review) {
+    box.innerHTML = "";
+    var annotations = review.annotations || [];
+    var byLine = {};
+    for (var i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      var ln = a.line;
+      if (!byLine[ln]) byLine[ln] = [];
+      byLine[ln].push(i);
+    }
+
+    var codeTitle = document.createElement("div");
+    codeTitle.className = "review-section-title";
+    codeTitle.textContent = "批注式审查";
+    box.appendChild(codeTitle);
+
+    var pre = document.createElement("div");
+    pre.className = "review-code";
+    var lines = originalCode.split("\n");
+    var n;
+    for (n = 0; n < lines.length; n++) {
+      var row = document.createElement("div");
+      row.className = "review-line" + (byLine[n + 1] ? " annotated" : "");
+      var num = document.createElement("span");
+      num.className = "review-line-num";
+      num.textContent = String(n + 1);
+      row.appendChild(num);
+      var lineCode = document.createElement("code");
+      lineCode.textContent = lines[n] === "" ? " " : lines[n];
+      row.appendChild(lineCode);
+      if (byLine[n + 1]) {
+        var chips = document.createElement("span");
+        chips.className = "review-chips";
+        for (var k = 0; k < byLine[n + 1].length; k++) {
+          (function (idx) {
+            var ann = annotations[idx];
+            var chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "review-chip " + ann.type;
+            chip.textContent = reviewTypeLabel(ann.type);
+            chip.setAttribute("data-ann", String(idx));
+            chip.addEventListener("click", function () {
+              var card = annCards[idx];
+              if (!card) return;
+              card.scrollIntoView({ behavior: "smooth", block: "center" });
+              card.classList.remove("flash");
+              void card.offsetWidth;
+              card.classList.add("flash");
+            });
+            chips.appendChild(chip);
+          })(byLine[n + 1][k]);
+        }
+        row.appendChild(chips);
+      }
+      pre.appendChild(row);
+    }
+    box.appendChild(pre);
+
+    var annTitle = document.createElement("div");
+    annTitle.className = "review-section-title";
+    annTitle.textContent = "批注详情";
+    box.appendChild(annTitle);
+
+    var annList = document.createElement("div");
+    annList.className = "review-annotations";
+    var annCards = [];
+    for (var m = 0; m < annotations.length; m++) {
+      (function (ann, mi) {
+        var card = document.createElement("div");
+        card.className = "review-ann-card " + ann.type;
+        card.setAttribute("data-ann", String(mi));
+        var head = document.createElement("div");
+        head.className = "review-ann-head";
+        var t = document.createElement("span");
+        t.className = "review-chip " + ann.type;
+        t.textContent = reviewTypeLabel(ann.type);
+        var title = document.createElement("span");
+        title.className = "review-ann-title";
+        title.textContent = ann.title || "";
+        var lineTag = document.createElement("span");
+        lineTag.className = "review-ann-line";
+        lineTag.textContent = "L" + ann.line;
+        head.appendChild(t);
+        head.appendChild(title);
+        head.appendChild(lineTag);
+        card.appendChild(head);
+        var textDiv = document.createElement("div");
+        textDiv.className = "md";
+        textDiv.innerHTML = md(ann.text || "");
+        card.appendChild(textDiv);
+        var concDiv = document.createElement("div");
+        concDiv.className = "review-ann-concrete";
+        concDiv.textContent = ann.concrete_explanation || "";
+        card.appendChild(concDiv);
+        if (ann.doc_ref) {
+          if (/^https?:/i.test(ann.doc_ref)) {
+            var aLink = document.createElement("a");
+            aLink.className = "annotation-docref";
+            aLink.href = ann.doc_ref;
+            aLink.target = "_blank";
+            aLink.rel = "noopener";
+            aLink.textContent = "语料参考：" + ann.doc_ref;
+            card.appendChild(aLink);
+          } else {
+            var refText = document.createElement("div");
+            refText.className = "annotation-docref-plain";
+            refText.textContent = "语料参考：" + ann.doc_ref;
+            card.appendChild(refText);
+          }
+        }
+        annList.appendChild(card);
+        annCards.push(card);
+      })(annotations[m], m);
+    }
+    box.appendChild(annList);
+
+    var fixTitle = document.createElement("div");
+    fixTitle.className = "review-section-title";
+    fixTitle.textContent = "修正版";
+    box.appendChild(fixTitle);
+    var fixNote = document.createElement("div");
+    fixNote.className = "review-fix-note";
+    fixNote.textContent = "修正所有 error 类问题后的完整代码（错误段以 [修正点 N] 注释标注）";
+    box.appendChild(fixNote);
+    var fixPre = document.createElement("pre");
+    fixPre.className = "review-fixed-code";
+    var fixCodeEl = document.createElement("code");
+    fixCodeEl.textContent = review.fixed_code || "";
+    fixPre.appendChild(fixCodeEl);
+    box.appendChild(fixPre);
+
+    var cxTitle = document.createElement("div");
+    cxTitle.className = "review-section-title";
+    cxTitle.textContent = "复杂度规模推演";
+    box.appendChild(cxTitle);
+    var cxTable = document.createElement("table");
+    cxTable.className = "review-cx-table";
+    var thead = document.createElement("thead");
+    var headRow = document.createElement("tr");
+    var headLabels = ["输入规模", "操作数", "现实时间"];
+    for (var hc = 0; hc < headLabels.length; hc++) {
+      var th = document.createElement("th");
+      th.textContent = headLabels[hc];
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    cxTable.appendChild(thead);
+    var tbody = document.createElement("tbody");
+    var cxRows = review.complexity || [];
+    for (var rc = 0; rc < cxRows.length; rc++) {
+      var rowEl = document.createElement("tr");
+      var cells = ["scale", "ops", "time"];
+      for (var cc = 0; cc < cells.length; cc++) {
+        var td = document.createElement("td");
+        td.textContent = cxRows[rc][cells[cc]] || "";
+        rowEl.appendChild(td);
+      }
+      tbody.appendChild(rowEl);
+    }
+    cxTable.appendChild(tbody);
+    box.appendChild(cxTable);
+
+    var againRow = document.createElement("div");
+    againRow.className = "review-again-row";
+    var againBtn = document.createElement("button");
+    againBtn.type = "button";
+    againBtn.className = "btn tonal";
+    againBtn.textContent = "重新审查";
+    againBtn.addEventListener("click", function () {
+      box.innerHTML = "";
+      box.classList.add("hidden");
+      var ta = document.getElementById("review-code");
+      if (ta) ta.focus();
+      window.scrollTo(0, 0);
+    });
+    againRow.appendChild(againBtn);
+    box.appendChild(againRow);
+  }
+
   function render() {
     var r = route();
     var main = document.getElementById("main");
@@ -1961,6 +2409,8 @@ body.drawer-open { overflow: hidden; }
       renderLesson(main, r.id);
     } else if (r.name === "review") {
       renderReview(main);
+    } else if (r.name === "review-code") {
+      renderReviewCode(main);
     } else if (r.name === "exam") {
       closeDrawer();
       renderExam(main);

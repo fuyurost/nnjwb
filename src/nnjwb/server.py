@@ -21,6 +21,7 @@ from .prompts import (
     build_concept_messages,
     build_exam_messages,
     build_exercise_messages,
+    build_review_messages,
 )
 
 MAX_BODY_BYTES = 1024 * 1024  # 请求体上限 1 MiB
@@ -208,6 +209,143 @@ def parse_concept_result(content: str) -> str | None:
     if not isinstance(concept, str) or not concept.strip():
         return None
     return concept
+
+
+_LANG_ALIASES = {
+    "py": "python",
+    "python": "python",
+    "python3": "python",
+    "js": "javascript",
+    "javascript": "javascript",
+    "node": "javascript",
+    "go": "go",
+    "golang": "go",
+    "rust": "rust",
+    "rs": "rust",
+    "java": "java",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "cc": "cpp",
+    "c": "cpp",
+    "cxx": "cpp",
+}
+
+_LANG_DISPLAY = {
+    "python": "Python",
+    "javascript": "JavaScript",
+    "go": "Go",
+    "rust": "Rust",
+    "java": "Java",
+    "cpp": "C++",
+    "unknown": "未知（按通用代码审查）",
+}
+
+
+def _detect_language(code: str) -> str:
+    """从代码围栏或关键字粗判语言；返回 python/javascript/go/rust/java/cpp/unknown。
+
+    优先读代码围栏的 ```lang 提示，其次按语法特征顺序匹配。
+    """
+    text = code or ""
+    fence = re.search(r"^```([A-Za-z0-9_+#-]*)", text, re.M)
+    if fence:
+        lang = _LANG_ALIASES.get(fence.group(1).strip().lower())
+        if lang:
+            return lang
+    if re.search(r"^\s*(def |print\(|import )", text, re.M):
+        return "python"
+    if re.search(r"\bpackage main\b|\bfunc main\b", text):
+        return "go"
+    if re.search(r"\bfn main\b", text):
+        return "rust"
+    if re.search(r"\bpublic\s+class\b|\bSystem\.out\b", text):
+        return "java"
+    if re.search(r"#include|\bint main\b", text):
+        return "cpp"
+    if re.search(r"\bconst\b|=>", text):
+        return "javascript"
+    return "unknown"
+
+
+_REVIEW_TYPES = ("explain", "error", "improve", "complexity")
+_REVIEW_COMPLEXITY_FIELDS = ("scale", "ops", "time")
+
+
+def validate_review_result(data) -> tuple[dict, list[str]]:
+    """校验代码审查 JSON；返回 (规范化结果, 错误列表)。
+
+    annotations 必须非空，每项 line ≥1 / type 合法 / title+text+concrete_explanation
+    非空字符串；fixed_code 非空；complexity 至少两档且每项三字段均为字符串。
+    """
+    errs: list[str] = []
+    if not isinstance(data, dict):
+        return {}, ["根对象必须是 JSON 对象"]
+    annotations = data.get("annotations")
+    if not isinstance(annotations, list) or not annotations:
+        errs.append("annotations 必须是非空数组")
+        annotations = []
+    out_ann: list[dict] = []
+    for i, a in enumerate(annotations):
+        if not isinstance(a, dict):
+            errs.append(f"annotations[{i}] 必须是对象")
+            continue
+        line = a.get("line")
+        if not isinstance(line, int) or isinstance(line, bool) or line < 1:
+            errs.append(f"annotations[{i}].line 必须是 ≥1 的整数")
+            line = 0
+        atype = a.get("type")
+        if atype not in _REVIEW_TYPES:
+            errs.append(f"annotations[{i}].type 必须是 explain/error/improve/complexity")
+            atype = ""
+        title = a.get("title")
+        if not isinstance(title, str) or not title.strip():
+            errs.append(f"annotations[{i}].title 必须是非空字符串")
+            title = ""
+        text = a.get("text")
+        if not isinstance(text, str) or not text.strip():
+            errs.append(f"annotations[{i}].text 必须是非空字符串")
+            text = ""
+        concrete_explanation = a.get("concrete_explanation")
+        if not isinstance(concrete_explanation, str) or not concrete_explanation.strip():
+            errs.append(f"annotations[{i}].concrete_explanation 必须是非空字符串")
+            concrete_explanation = ""
+        doc_ref = a.get("doc_ref")
+        if doc_ref is not None and not isinstance(doc_ref, str):
+            errs.append(f"annotations[{i}].doc_ref 必须是字符串或 null")
+            doc_ref = None
+        out_ann.append(
+            {
+                "line": line,
+                "type": atype,
+                "title": title,
+                "text": text,
+                "concrete_explanation": concrete_explanation,
+                "doc_ref": doc_ref,
+            }
+        )
+    fixed_code = data.get("fixed_code")
+    if not isinstance(fixed_code, str) or not fixed_code.strip():
+        errs.append("fixed_code 必须是非空字符串")
+        fixed_code = ""
+    complexity = data.get("complexity")
+    if not isinstance(complexity, list) or len(complexity) < 2:
+        errs.append("complexity 必须是至少 2 项的数组（规模推演至少两档）")
+        complexity = []
+    out_cx: list[dict] = []
+    for i, c in enumerate(complexity):
+        if not isinstance(c, dict):
+            errs.append(f"complexity[{i}] 必须是对象")
+            continue
+        row: dict = {}
+        for key in _REVIEW_COMPLEXITY_FIELDS:
+            val = c.get(key)
+            if not isinstance(val, str) or not val.strip():
+                errs.append(f"complexity[{i}].{key} 必须是非空字符串")
+                row[key] = ""
+            else:
+                row[key] = val
+        out_cx.append(row)
+    return {"annotations": out_ann, "fixed_code": fixed_code, "complexity": out_cx}, errs
 
 
 _EXAM_BLIND_STRIP = ("answer_index", "answer", "accepted", "solution", "reference_solution", "explanation", "source_annotations")
@@ -490,6 +628,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._handle_errors_post()
             elif self.path == "/api/errors/resolve":
                 self._handle_errors_resolve()
+            elif self.path == "/api/review":
+                self._handle_review()
             else:
                 self._send_error(404, "未找到该资源")
         except Exception:
@@ -772,3 +912,60 @@ class _Handler(BaseHTTPRequestHandler):
         with self.server.error_lock:
             resolved = _resolve_question(self.server.out_dir, question_ref)
         self._send_json(200, {"ok": True, "resolved": resolved})
+
+    def _handle_review(self):
+        data = self._parse_object()
+        if data is None:
+            return
+        code = data.get("code")
+        if not isinstance(code, str) or not code.strip():
+            self._send_error(400, "code: 必须是非空字符串")
+            return
+        if len(code) > 20000:
+            self._send_error(400, "code: 不能超过 20000 字符")
+            return
+        language = data.get("language")
+        if language is None or language == "auto":
+            language = _detect_language(code)
+        if not isinstance(language, str) or not language.strip():
+            self._send_error(400, "language: 必须是字符串")
+            return
+        question = data.get("question")
+        if question is not None and not isinstance(question, str):
+            self._send_error(400, "question: 必须是字符串")
+            return
+        lesson_id = data.get("lesson_id")
+        if lesson_id is not None and not isinstance(lesson_id, str):
+            self._send_error(400, "lesson_id: 必须是字符串")
+            return
+        language_display = _LANG_DISPLAY.get(language, language)
+        ctx_text = retrieve_context(question or code, self.server.ctx.units, k=2)
+        messages = build_review_messages(code, language_display, question, ctx_text)
+        review = None
+        ok = False
+        for _attempt in range(2):
+            try:
+                content = self.server.ctx.chat_fn(messages)
+            except Exception as exc:
+                self._send_error(500, _llm_error_message(exc))
+                return
+            try:
+                raw = json.loads(strip_fences(content))
+            except json.JSONDecodeError as exc:
+                errs = [f"JSON 解析失败: {exc}"]
+            else:
+                review, errs = validate_review_result(raw)
+            if not errs:
+                ok = True
+                break
+            messages = messages + [
+                {
+                    "role": "user",
+                    "content": "你的输出未通过校验，错误如下，请修正后重新输出完整 JSON：\n"
+                    + "\n".join(errs),
+                }
+            ]
+        if not ok:
+            self._send_error(500, "代码审查结果解析失败，请重试")
+            return
+        self._send_json(200, {"review": review})

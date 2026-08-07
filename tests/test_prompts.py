@@ -9,6 +9,7 @@ from nnjwb.prompts import (
     EXAM_SYSTEM,
     EXERCISE_SCHEMA,
     EXERCISE_SYSTEM,
+    REVIEW_SYSTEM,
     TUTOR_SYSTEM,
     build_ask_messages,
     build_check_messages,
@@ -16,7 +17,9 @@ from nnjwb.prompts import (
     build_exam_messages,
     build_exercise_messages,
     build_messages,
+    build_review_messages,
     build_variant_messages,
+    number_code,
 )
 
 STATS = {"site": "示例Python站", "n": 4, "total_tokens": 140, "langs": "python"}
@@ -245,3 +248,63 @@ def test_build_variant_messages_without_lesson():
     user = msgs[1]["content"]
     assert "课程内容" not in user
     assert "原题信息" in user
+
+
+# ---------------------------------------------------------------- 批注式代码审查（4.2）
+
+
+def test_review_system_marker_and_schema():
+    assert "输出类型：代码审查批注" in REVIEW_SYSTEM
+    for field in (
+        "annotations",
+        "line",
+        "type",
+        "title",
+        "text",
+        "concrete_explanation",
+        "doc_ref",
+        "fixed_code",
+        "complexity",
+        "scale",
+        "ops",
+        "time",
+        "修正点",
+    ):
+        assert field in REVIEW_SYSTEM
+    for t in ("explain", "error", "improve", "complexity"):
+        assert t in REVIEW_SYSTEM
+    assert CONCRETENESS_RULES in REVIEW_SYSTEM
+    assert "规模推演" in REVIEW_SYSTEM
+
+
+def test_review_system_requires_error_three_elements():
+    assert "哪里错了" in REVIEW_SYSTEM
+    assert "为什么错" in REVIEW_SYSTEM
+    assert "怎么改" in REVIEW_SYSTEM
+
+
+def test_number_code_lines():
+    assert number_code("a = 1\nb = 2") == "1 | a = 1\n2 | b = 2"
+    assert number_code("") == "1 | "
+    assert number_code("x") == "1 | x"
+
+
+def test_build_review_messages_assembled():
+    msgs = build_review_messages("print(1)", "Python", "题目内容", "语料上下文")
+    assert msgs[0]["role"] == "system"
+    assert "代码审查批注" in msgs[0]["content"]
+    user = msgs[1]["content"]
+    assert "语言：Python" in user
+    assert "题目/背景：题目内容" in user
+    assert "相关语料参考" in user
+    assert "语料上下文" in user
+    assert "1 | print(1)" in user
+
+
+def test_build_review_messages_without_question_or_context():
+    msgs = build_review_messages("x = 1", "未知（按通用代码审查）", None, "")
+    user = msgs[1]["content"]
+    assert "题目/背景" not in user
+    assert "相关语料参考" not in user
+    assert "语言：未知（按通用代码审查）" in user
+    assert "1 | x = 1" in user

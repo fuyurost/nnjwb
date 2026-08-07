@@ -8,6 +8,8 @@ POST /v1/chat/completions 按 system prompt 中的输出类型标记路由：
 - 输出类型：考试批改 → 按请求题号逐题批改（Q 奇数 correct / 偶数 wrong，
   概念 闭包/迭代器 交替，stats 按概念聚合；找不到题号时回退 Q1/Q2 两道）
 - 输出类型：概念提取 → {"concept": "闭包"}
+- 输出类型：代码审查批注 → 固定的合法代码审查 JSON（error+complexity 两条批注、
+  fixed_code 含 # [修正点 1]、复杂度两档，通过 validate_review_result）
 - 输出类型：答疑     → 纯文本回答（无 JSON，含 markdown）
 - 其他（课程生成）   → 固定的合法 curriculum JSON（内容通过 validate_curriculum，
   corpus_refs 可解析到 tests/fixtures/corpus.jsonl）。
@@ -189,15 +191,55 @@ FAKE_CHECK_RESULT = {
 
 # 答疑端点返回纯文本（不包 JSON）；含 markdown 以验证前端渲染（加粗 / 链接）。
 FAKE_ASK_ANSWER = (
-    "变量是给对象起的**名字**，用 `=` 赋值：`x = 1`。\n\n"
+    "变量是给对象的**名字**，用 `=` 赋值：`x = 1`。\n\n"
     "详细说明见[示例文档](https://example.org/basics)。"
 )
+
+# 通过 src/nnjwb/server.py:validate_review_result。针对 E2E 粘贴的
+# def double_all(nums): ... 片段（第 3 行 for 循环 / 第 4 行错误 append）锚定批注。
+FAKE_REVIEW_RESULT = {
+    "annotations": [
+        {
+            "line": 3,
+            "type": "complexity",
+            "title": "O(n) 线性遍历",
+            "text": "这个 for 循环对 nums 做一次线性扫描，每个元素只处理一次，复杂度为 O(n)。"
+            "规模推演：nums 有 1 万条时约执行 10^4 次、1 秒以内完成；100 万条时约 10^6 次、约 1 秒量级，"
+            "依然属于可接受范围，但要注意别在循环里再套一层循环，否则会退化成 O(n²)。",
+            "concrete_explanation": "第 3 行 `for x in nums:` 遍历 nums 全部 n 个元素，循环体内只有常数次操作，整体 O(n)。",
+            "doc_ref": "https://example.org/basics",
+        },
+        {
+            "line": 4,
+            "type": "error",
+            "title": "误用 append 的返回值",
+            "text": "第 4 行把 append 的返回值（None）追加进结果列表，最终得到 [None, None, None] 而不是翻倍后的元素。"
+            "就像往收纳盒里放「盒子本身」而不是「盒子里的东西」：list.append 是原地修改并返回 None，"
+            "把它作为参数再传给外层 append 就把 None 存了进去。",
+            "concrete_explanation": "第 4 行 `result.append(nums.append(x))` 中内层 `nums.append(x)` 返回 None，"
+            "因此 result 里全是 None，且 nums 被意外改写；应直接 `result.append(x * 2)`。",
+            "doc_ref": "functions#函数",
+        },
+    ],
+    "fixed_code": (
+        "def double_all(nums):\n"
+        "    result = []\n"
+        "    for x in nums:\n"
+        "        result.append(x * 2)  # [修正点 1] 直接 append 元素本身，而不是 append 的返回值\n"
+        "    return result\n"
+    ),
+    "complexity": [
+        {"scale": "1 万条", "ops": "10^4 次", "time": "约 1 秒"},
+        {"scale": "100 万条", "ops": "10^6 次", "time": "约 100 秒"},
+    ],
+}
 
 _MARKER_EXERCISE = "输出类型：单题练习"
 _MARKER_CHECK = "输出类型：批改"
 _MARKER_ASK = "输出类型：答疑"
 _MARKER_EXAM = "输出类型：考试批改"
 _MARKER_CONCEPT = "输出类型：概念提取"
+_MARKER_REVIEW = "输出类型：代码审查批注"
 # 同主题变体：变体请求同时携带单题练习 marker，须先于 _MARKER_EXERCISE 判断。
 _MARKER_VARIANT = "同主题变体"
 
@@ -213,6 +255,7 @@ _stats = {
     "ask": 0,
     "exam": 0,
     "concept": 0,
+    "review": 0,
 }
 
 
@@ -361,6 +404,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif _MARKER_CONCEPT in system:
             _stats["concept"] += 1
             content = json.dumps({"concept": "闭包"}, ensure_ascii=False)
+        elif _MARKER_REVIEW in system:
+            _stats["review"] += 1
+            content = json.dumps(FAKE_REVIEW_RESULT, ensure_ascii=False)
         elif _MARKER_ASK in system:
             _stats["ask"] += 1
             content = FAKE_ASK_ANSWER

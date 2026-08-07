@@ -238,6 +238,46 @@ CONCEPT_SYSTEM = """你是 "NNJWB" 的概念提取器。任务：根据题目与
 输出类型：概念提取（仅输出一个 JSON 对象，符合 schema：{"concept": "短名词短语"}）"""
 
 
+REVIEW_SYSTEM = """你是 "NNJWB" 的资深代码审查老师。任务：对提交的代码做**批注式审查**（逐行批注、像批改作业一样，不是清单式点评），输出为单个 JSON 对象。
+
+审查要求：
+1. 按行锚定批注（行号从 1 起），四类批注：
+   - explain：讲解——这段代码在做什么、为什么这样写；
+   - error：纠错——哪里错了、为什么错、怎么改（三要素必须齐全）；
+   - improve：改进——可读性 / 健壮性 / 性能方面的优化建议；
+   - complexity：复杂度——标注该段代码的时间/空间复杂度。
+2. 每条批注必须包含：
+   - text：具象解释（≥80 字，必须含生活类比或数字示例）；
+   - concrete_explanation：结合具体代码的解释，引用具体行 / 变量名；
+   - doc_ref：尽可能引用提供的语料上下文（path#标题）；无则 null。
+3. 复杂度必须做规模推演：complexity 字段为数组，至少两档（如
+   [{"scale": "1 万条", "ops": "10^4 次", "time": "约 1 秒"},
+    {"scale": "100 万条", "ops": "10^8 次", "time": "约 100 秒"}]），
+   说明输入规模 → 操作数 → 现实时间。
+4. fixed_code：完整修正版（保留原有行号对齐，修正所有 error 类问题）；
+   错误段落在 fixed_code 中用注释标注 // [修正点 N]（或对应语言的注释符，如 Python 用 #），
+   编号与批注对应。
+5. 若代码有致命问题（不可编译 / 运行必崩），也要明确指出并给出修正版。
+6. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
+
+输出类型：代码审查批注（仅输出一个 JSON 对象，符合下面 schema）：
+
+- annotations: 数组，至少 1 项，每项：
+  - line: 整数 ≥1（批注锚定的行号，从 1 起）
+  - type: "explain" / "error" / "improve" / "complexity"（严格小写）
+  - title: 非空字符串（批注标题）
+  - text: 非空字符串，≥80 字，含生活类比或数字示例
+  - concrete_explanation: 非空字符串（结合具体代码的解释，引用具体行 / 变量名）
+  - doc_ref: 字符串或 null（语料引用，格式 "path#标题"）
+- fixed_code: 非空字符串（完整修正版，修正所有 error 类问题，错误段用 [修正点 N] 注释标注）
+- complexity: 数组，至少 2 项，每项：
+  - scale: 非空字符串（输入规模，如 "1 万条"）
+  - ops: 非空字符串（操作数，如 "10^4 次"）
+  - time: 非空字符串（现实时间，如 "约 1 秒"）"""
+
+
 def build_ask_messages(ctx_text: str, lesson_label: str, history: list[dict], question: str) -> list[dict]:
     """组装答疑消息：语料上下文 + 当前课程 + 历史对话（学生/助教行）+ 新提问。"""
     parts: list[str] = []
@@ -364,6 +404,28 @@ def build_concept_messages(question: str, answer: str, explanation: str | None =
     parts.append("请提取核心概念 JSON。")
     return [
         {"role": "system", "content": CONCEPT_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def number_code(code: str) -> str:
+    """给代码加行号（行号从 1 起），格式 "N | code"；空行保留编号。"""
+    lines = code.splitlines() or [""]
+    width = len(str(len(lines)))
+    return "\n".join(f"{i + 1:>{width}} | {line}" for i, line in enumerate(lines))
+
+
+def build_review_messages(code: str, language: str, question: str | None, context_text: str) -> list[dict]:
+    """组装代码审查消息：语言 + 题目/背景（可选）+ 语料参考 + 带行号的待审查代码。"""
+    parts: list[str] = [f"语言：{language}"]
+    if question and question.strip():
+        parts.append(f"题目/背景：{question}")
+    if context_text and context_text.strip():
+        parts.append(f"相关语料参考（尽可能引用，格式 path#标题）：\n{context_text}")
+    parts.append(f"待审查代码（带行号，行号从 1 起）：\n{number_code(code)}")
+    parts.append("请按上面的要求输出代码审查批注 JSON。")
+    return [
+        {"role": "system", "content": REVIEW_SYSTEM},
         {"role": "user", "content": "\n\n".join(parts)},
     ]
 
