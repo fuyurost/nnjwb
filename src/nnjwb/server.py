@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 from dataclasses import dataclass
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
@@ -16,6 +18,8 @@ from .prompts import (
     EXERCISE_SCHEMA,
     build_ask_messages,
     build_check_messages,
+    build_concept_messages,
+    build_exam_messages,
     build_exercise_messages,
 )
 
@@ -42,6 +46,7 @@ def create_server(host: str, port: int, out_dir: Path, ctx: ServerContext) -> Th
     server = ThreadingHTTPServer((host, port), _Handler)
     server.out_dir = Path(out_dir)
     server.ctx = ctx
+    server.error_lock = threading.Lock()
     server.daemon_threads = True
     return server
 
@@ -132,6 +137,210 @@ def parse_check_result(content: str) -> dict | None:
     if not isinstance(suggestion, str):
         suggestion = ""
     return {"verdict": verdict, "feedback": feedback, "suggestion": suggestion}
+
+
+def parse_exam_result(content: str) -> dict | None:
+    """解析考试批改 JSON；results 为空/缺 qid/verdict 非法时返回 None。"""
+    text = strip_fences(content)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    results = data.get("results")
+    if not isinstance(results, list) or not results:
+        return None
+    out_results: list[dict] = []
+    for item in results:
+        if not isinstance(item, dict):
+            return None
+        qid = item.get("qid")
+        verdict = item.get("verdict")
+        if not isinstance(qid, str) or not qid:
+            return None
+        if verdict not in ("correct", "partial", "wrong"):
+            return None
+        solution = item.get("solution")
+        concept = item.get("concept")
+        concept_explanation = item.get("concept_explanation")
+        out_results.append(
+            {
+                "qid": qid,
+                "verdict": verdict,
+                "solution": solution if isinstance(solution, str) else "",
+                "concept": concept if isinstance(concept, str) else "",
+                "concept_explanation": concept_explanation if isinstance(concept_explanation, str) else "",
+            }
+        )
+    stats = data.get("stats")
+    out_stats: list[dict] = []
+    if isinstance(stats, list):
+        for s in stats:
+            if not isinstance(s, dict):
+                continue
+            concept = s.get("concept")
+            if not isinstance(concept, str) or not concept:
+                continue
+            refs = s.get("question_refs")
+            out_stats.append(
+                {
+                    "concept": concept,
+                    "wrong_count": s.get("wrong_count") if isinstance(s.get("wrong_count"), int) else 0,
+                    "total": s.get("total") if isinstance(s.get("total"), int) else 0,
+                    "percent": s.get("percent") if isinstance(s.get("percent"), (int, float)) else 0,
+                    "question_refs": refs if isinstance(refs, list) else [],
+                }
+            )
+    return {"results": out_results, "stats": out_stats}
+
+
+def parse_concept_result(content: str) -> str | None:
+    """解析概念提取 JSON；concept 缺失/非字符串时返回 None。"""
+    text = strip_fences(content)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    concept = data.get("concept")
+    if not isinstance(concept, str) or not concept.strip():
+        return None
+    return concept
+
+
+_EXAM_BLIND_STRIP = ("answer_index", "answer", "accepted", "solution", "reference_solution", "explanation", "source_annotations")
+
+
+def _sample_exam_questions(curriculum: dict, count: int, lesson_ids: list[str] | None = None) -> list[dict]:
+    """从课程练习步中采样考试题（跨课轮转、保持课程内顺序），并做盲答清洗。
+
+    返回的题目只含 qid / lesson_id / type / question / options（mcq）与
+    task / output_spec / constraints / hints（open/code），绝不携带答案与原文锚点。
+    """
+    if not isinstance(count, int) or isinstance(count, bool):
+        count = 5
+    count = max(1, min(count, 10))
+    lessons = curriculum.get("lessons", [])
+    if lesson_ids:
+        ids = set(lesson_ids)
+        lessons = [l for l in lessons if l.get("id") in ids]
+    pools: list[tuple[str, list[dict]]] = []
+    for lesson in lessons:
+        steps = [s for s in lesson.get("steps", []) if s.get("kind") == "exercise"]
+        if steps:
+            pools.append((lesson.get("id", ""), steps))
+    picked: list[tuple[str, dict]] = []
+    idx = 0
+    while len(picked) < count:
+        progressed = False
+        for lesson_id, steps in pools:
+            if idx < len(steps):
+                picked.append((lesson_id, steps[idx]))
+                progressed = True
+                if len(picked) >= count:
+                    break
+        if not progressed:
+            break
+        idx += 1
+    out: list[dict] = []
+    for n, (lesson_id, step) in enumerate(picked):
+        q: dict = {
+            "qid": f"Q{n + 1}",
+            "lesson_id": lesson_id,
+            "type": step.get("type"),
+            "question": step.get("question", ""),
+        }
+        if step.get("type") == "mcq":
+            q["options"] = step.get("options", [])
+        if step.get("type") in ("open", "code"):
+            for key in ("task", "output_spec", "constraints", "hints"):
+                val = step.get(key)
+                if val is not None:
+                    q[key] = val
+        out.append(q)
+    return out
+
+
+def _iso_now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def load_error_book(out_dir) -> list[dict]:
+    """读取错题本；文件缺失/损坏时返回空列表。"""
+    path = Path(out_dir) / "error_book.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [e for e in data if isinstance(e, dict)]
+
+
+def save_error_book(out_dir, entries: list[dict]) -> None:
+    """覆盖写错题本（调用方负责加锁）。"""
+    path = Path(out_dir) / "error_book.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(entries, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _add_error(out_dir, concept: str, question_ref: str, source: str) -> None:
+    """追加一条未解决错误（只增不减）。"""
+    entries = load_error_book(out_dir)
+    entries.append(
+        {
+            "id": datetime.now().strftime("%Y%m%d%H%M%S%f") + "-" + str(len(entries)),
+            "concept": concept,
+            "question_ref": question_ref,
+            "source": source,
+            "status": "open",
+            "created_at": _iso_now(),
+            "resolved_at": None,
+        }
+    )
+    save_error_book(out_dir, entries)
+
+
+def _resolve_concept(out_dir, concept: str) -> int:
+    """把同一概念的全部未解决条目标记 resolved；返回解决的条数。"""
+    entries = load_error_book(out_dir)
+    now = _iso_now()
+    changed = 0
+    for e in entries:
+        if e.get("status") == "open" and e.get("concept") == concept:
+            e["status"] = "resolved"
+            e["resolved_at"] = now
+            changed += 1
+    if changed:
+        save_error_book(out_dir, entries)
+    return changed
+
+
+def _norm_ref(s) -> str:
+    return re.sub(r"\s+", " ", str(s or "")).strip().lower()
+
+
+def _resolve_question(out_dir, question_ref: str) -> int:
+    """按题目文本匹配未解决条目并标记 resolved；返回解决的条数。"""
+    target = _norm_ref(question_ref)
+    if not target:
+        return 0
+    entries = load_error_book(out_dir)
+    now = _iso_now()
+    changed = 0
+    for e in entries:
+        if e.get("status") != "open":
+            continue
+        ref = _norm_ref(e.get("question_ref"))
+        if ref and (ref == target or target in ref or ref in target):
+            e["status"] = "resolved"
+            e["resolved_at"] = now
+            changed += 1
+    if changed:
+        save_error_book(out_dir, entries)
+    return changed
 
 
 def _llm_error_message(exc: Exception) -> str:
@@ -251,6 +460,8 @@ class _Handler(BaseHTTPRequestHandler):
                     200,
                     {"ok": True, "lessons": len(self.server.ctx.curriculum.get("lessons", []))},
                 )
+            elif self.path == "/api/errors":
+                self._handle_errors_get()
             else:
                 self._send_error(404, "未找到该资源")
         except Exception:
@@ -271,6 +482,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._handle_exercise()
             elif self.path == "/api/check":
                 self._handle_check()
+            elif self.path == "/api/exam":
+                self._handle_exam()
+            elif self.path == "/api/exam/submit":
+                self._handle_exam_submit()
+            elif self.path == "/api/errors":
+                self._handle_errors_post()
+            elif self.path == "/api/errors/resolve":
+                self._handle_errors_resolve()
             else:
                 self._send_error(404, "未找到该资源")
         except Exception:
@@ -376,3 +595,180 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_error(500, "批改结果解析失败，请重试")
             return
         self._send_json(200, result)
+
+    def _handle_exam(self):
+        data = self._parse_object()
+        if data is None:
+            return
+        count = data.get("count", 5)
+        if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 10:
+            self._send_error(400, "count: 必须是 1-10 的整数")
+            return
+        lesson_ids = data.get("lesson_ids")
+        if lesson_ids is not None:
+            if not isinstance(lesson_ids, list) or not all(isinstance(x, str) for x in lesson_ids):
+                self._send_error(400, "lesson_ids: 必须是字符串数组")
+                return
+            if lesson_ids:
+                known = {l.get("id") for l in self.server.ctx.curriculum.get("lessons", [])}
+                if not any(x in known for x in lesson_ids):
+                    self._send_error(400, "lesson_ids: 未找到指定课程")
+                    return
+        questions = _sample_exam_questions(self.server.ctx.curriculum, count, lesson_ids)
+        if not questions:
+            self._send_error(400, "课程中没有可用的练习题")
+            return
+        self._send_json(200, {"questions": questions})
+
+    def _handle_exam_submit(self):
+        data = self._parse_object()
+        if data is None:
+            return
+        questions = data.get("questions")
+        answers = data.get("answers")
+        if not isinstance(questions, list) or not questions:
+            self._send_error(400, "questions: 必须是非空数组")
+            return
+        if not isinstance(answers, list):
+            self._send_error(400, "answers: 必须是数组")
+            return
+        clean_questions: list[dict] = []
+        for i, q in enumerate(questions):
+            if not isinstance(q, dict):
+                self._send_error(400, f"questions[{i}]: 必须是对象")
+                return
+            qid = q.get("qid")
+            qtext = q.get("question")
+            if not isinstance(qid, str) or not qid:
+                self._send_error(400, f"questions[{i}].qid: 必须是非空字符串")
+                return
+            if not isinstance(qtext, str) or not qtext.strip():
+                self._send_error(400, f"questions[{i}].question: 必须是非空字符串")
+                return
+            clean_questions.append(
+                {
+                    "qid": qid,
+                    "question": qtext,
+                    "lesson_id": q.get("lesson_id"),
+                    "type": q.get("type"),
+                }
+            )
+        clean_answers: list[dict] = []
+        for i, a in enumerate(answers):
+            if not isinstance(a, dict):
+                self._send_error(400, f"answers[{i}]: 必须是对象")
+                return
+            qid = a.get("qid")
+            ans = a.get("answer")
+            if not isinstance(qid, str) or not qid:
+                self._send_error(400, f"answers[{i}].qid: 必须是非空字符串")
+                return
+            if not isinstance(ans, str):
+                self._send_error(400, f"answers[{i}].answer: 必须是字符串")
+                return
+            clean_answers.append({"qid": qid, "answer": ans})
+        by_qid = {a["qid"]: a["answer"] for a in clean_answers}
+        ordered_answers = [{"qid": q["qid"], "answer": by_qid.get(q["qid"], "")} for q in clean_questions]
+
+        messages = build_exam_messages(clean_questions, ordered_answers)
+        parsed = None
+        for _attempt in range(2):
+            try:
+                content = self.server.ctx.chat_fn(messages)
+            except Exception as exc:
+                self._send_error(500, _llm_error_message(exc))
+                return
+            parsed = parse_exam_result(content)
+            if parsed is not None:
+                break
+            messages = messages + [
+                {
+                    "role": "user",
+                    "content": "你的输出未通过校验（results 缺 qid/verdict，或 verdict 不是 correct/partial/wrong），请修正后重新输出完整 JSON。",
+                }
+            ]
+        if parsed is None:
+            self._send_error(500, "考试批改结果解析失败，请重试")
+            return
+        results = parsed["results"]
+        stats = parsed["stats"]
+
+        session_dir = Path(self.server.out_dir) / "sessions"
+        session_dir.mkdir(parents=True, exist_ok=True)
+        log = {
+            "created_at": _iso_now(),
+            "request": {"questions": clean_questions, "answers": ordered_answers},
+            "results": results,
+            "stats": stats,
+        }
+        ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+        (session_dir / f"exam-{ts}.json").write_text(
+            json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+
+        title_by_qid = {q["qid"]: self._lesson_label(q.get("lesson_id")) for q in clean_questions}
+        with self.server.error_lock:
+            for r in results:
+                qid = r.get("qid")
+                title = title_by_qid.get(qid, "")
+                qref = f"{qid} {title}".strip() if title else qid
+                concept = r.get("concept", "")
+                if r.get("verdict") in ("wrong", "partial"):
+                    if concept:
+                        _add_error(self.server.out_dir, concept, qref, "exam")
+                elif r.get("verdict") == "correct" and concept:
+                    _resolve_concept(self.server.out_dir, concept)
+        self._send_json(200, {"results": results, "stats": stats})
+
+    def _handle_errors_get(self):
+        entries = load_error_book(self.server.out_dir)
+        open_count = sum(1 for e in entries if e.get("status") == "open")
+        self._send_json(200, {"entries": entries, "open": open_count, "total": len(entries)})
+
+    def _handle_errors_post(self):
+        data = self._parse_object()
+        if data is None:
+            return
+        question = data.get("question")
+        answer = data.get("answer")
+        if not isinstance(question, str) or not question.strip():
+            self._send_error(400, "question: 必须是非空字符串")
+            return
+        if not isinstance(answer, str) or not answer.strip():
+            self._send_error(400, "answer: 必须是非空字符串")
+            return
+        explanation = data.get("explanation")
+        if explanation is not None and not isinstance(explanation, str):
+            self._send_error(400, "explanation: 必须是字符串")
+            return
+        source = data.get("source")
+        if source is not None and not isinstance(source, str):
+            self._send_error(400, "source: 必须是字符串")
+            return
+        if not source:
+            source = "课程练习"
+        messages = build_concept_messages(question, answer, explanation)
+        try:
+            content = self.server.ctx.chat_fn(messages)
+        except Exception as exc:
+            self._send_error(500, _llm_error_message(exc))
+            return
+        concept = parse_concept_result(content)
+        if concept is None:
+            self._send_error(500, "概念提取结果解析失败，请重试")
+            return
+        with self.server.error_lock:
+            _add_error(self.server.out_dir, concept, question[:200], source)
+        self._send_json(200, {"ok": True, "concept": concept})
+
+    def _handle_errors_resolve(self):
+        data = self._parse_object()
+        if data is None:
+            return
+        question_ref = data.get("question_ref")
+        if not isinstance(question_ref, str) or not question_ref.strip():
+            self._send_error(400, "question_ref: 必须是非空字符串")
+            return
+        with self.server.error_lock:
+            resolved = _resolve_question(self.server.out_dir, question_ref)
+        self._send_json(200, {"ok": True, "resolved": resolved})

@@ -4,12 +4,16 @@ import re
 
 from nnjwb.prompts import (
     CHECK_SYSTEM,
+    CONCEPT_SYSTEM,
     CONCRETENESS_RULES,
+    EXAM_SYSTEM,
     EXERCISE_SCHEMA,
     EXERCISE_SYSTEM,
     TUTOR_SYSTEM,
     build_ask_messages,
     build_check_messages,
+    build_concept_messages,
+    build_exam_messages,
     build_exercise_messages,
     build_messages,
     build_variant_messages,
@@ -122,6 +126,64 @@ def test_check_messages_without_reference():
     user = msgs[1]["content"]
     assert "参考答案" not in user
     assert "题型" not in user
+
+
+# ---------------------------------------------------------------- 考试批改 / 概念提取 prompt
+
+
+def test_exam_system_marker_and_schema():
+    assert "输出类型：考试批改" in EXAM_SYSTEM
+    for field in (
+        "results",
+        "qid",
+        "verdict",
+        "solution",
+        "concept",
+        "concept_explanation",
+        "stats",
+        "wrong_count",
+        "total",
+        "percent",
+        "question_refs",
+    ):
+        assert field in EXAM_SYSTEM
+    for verdict in ("correct", "partial", "wrong"):
+        assert verdict in EXAM_SYSTEM
+    assert CONCRETENESS_RULES in EXAM_SYSTEM
+
+
+def test_concept_system_marker_and_schema():
+    assert "输出类型：概念提取" in CONCEPT_SYSTEM
+    assert '"concept"' in CONCEPT_SYSTEM
+
+
+def test_build_exam_messages_renders_qid_lists():
+    msgs = build_exam_messages(
+        [
+            {"qid": "Q1", "type": "mcq", "question": "2+2=？"},
+            {"qid": "Q2", "type": "fill_blank", "question": "补全 ___"},
+        ],
+        [{"qid": "Q1", "answer": "4"}, {"qid": "Q2", "answer": "count"}],
+    )
+    assert msgs[0]["role"] == "system"
+    assert "考试批改" in msgs[0]["content"]
+    user = msgs[1]["content"]
+    assert "Q1（mcq）：2+2=？" in user
+    assert "Q2（fill_blank）：补全 ___" in user
+    assert "Q1：4" in user
+    assert "Q2：count" in user
+
+
+def test_build_concept_messages_assembled():
+    msgs = build_concept_messages("什么是闭包？", "不知道", "闭包是外层函数返回内层函数。")
+    assert msgs[0]["role"] == "system"
+    assert "概念提取" in msgs[0]["content"]
+    user = msgs[1]["content"]
+    assert "题目：什么是闭包？" in user
+    assert "学生回答：不知道" in user
+    assert "讲解/解析：闭包是外层函数返回内层函数。" in user
+    no_expl = build_concept_messages("q", "a")
+    assert "讲解/解析" not in no_expl[1]["content"]
 
 
 # ---------------------------------------------------------------- 具象化公共规则 / 开放题 schema

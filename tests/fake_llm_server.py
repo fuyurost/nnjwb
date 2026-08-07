@@ -5,6 +5,9 @@ POST /v1/chat/completions 按 system prompt 中的输出类型标记路由：
 - 输出类型：单题练习 → 有状态轮换的单题 JSON（第 1 次 mcq、第 2 次 open、之后重复 mcq）
 - 同主题变体（携带单题练习 marker）→ 固定的合法变体 open 题 JSON（含新字段）
 - 输出类型：批改     → 固定的 partial 批改 JSON
+- 输出类型：考试批改 → 按请求题号逐题批改（Q 奇数 correct / 偶数 wrong，
+  概念 闭包/迭代器 交替，stats 按概念聚合；找不到题号时回退 Q1/Q2 两道）
+- 输出类型：概念提取 → {"concept": "闭包"}
 - 输出类型：答疑     → 纯文本回答（无 JSON，含 markdown）
 - 其他（课程生成）   → 固定的合法 curriculum JSON（内容通过 validate_curriculum，
   corpus_refs 可解析到 tests/fixtures/corpus.jsonl）。
@@ -193,13 +196,82 @@ FAKE_ASK_ANSWER = (
 _MARKER_EXERCISE = "输出类型：单题练习"
 _MARKER_CHECK = "输出类型：批改"
 _MARKER_ASK = "输出类型：答疑"
+_MARKER_EXAM = "输出类型：考试批改"
+_MARKER_CONCEPT = "输出类型：概念提取"
 # 同主题变体：变体请求同时携带单题练习 marker，须先于 _MARKER_EXERCISE 判断。
 _MARKER_VARIANT = "同主题变体"
 
 # 有状态路由：单题练习按调用次数轮换 1st=mcq / 2nd=open / 之后=mcq。
 _exercise_calls = 0
 # 请求统计（E2E 用 GET /__stats 验证 serve 复用路径不重新生成课程）。
-_stats = {"total": 0, "curriculum": 0, "exercise": 0, "variant": 0, "check": 0, "ask": 0}
+_stats = {
+    "total": 0,
+    "curriculum": 0,
+    "exercise": 0,
+    "variant": 0,
+    "check": 0,
+    "ask": 0,
+    "exam": 0,
+    "concept": 0,
+}
+
+
+def _exam_results(data):
+    """考试批改：按请求中的题号逐题返回（Q 奇数 correct / 偶数 wrong，
+    概念 闭包/迭代器 交替，stats 按概念聚合）；找不到题号时回退 Q1/Q2 两道。"""
+    import re
+
+    qids = []
+    for msg in data.get("messages") or []:
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            for m in re.finditer(r"Q(\d+)（", str(msg.get("content", ""))):
+                n = int(m.group(1))
+                if f"Q{n}" not in qids:
+                    qids.append(f"Q{n}")
+    if not qids:
+        qids = ["Q1", "Q2"]
+    results = []
+    for i, qid in enumerate(qids):
+        wrong = i % 2 == 1
+        concept = "迭代器" if wrong else "闭包"
+        if wrong:
+            solution = (
+                "正确思路：迭代器是按需逐个产出元素的惰性对象，for x in it 每轮调用 __next__ 取一个元素，"
+                "与一次性取完的列表不同（来源：functions#函数）。你的答案把迭代器与可迭代对象混为一谈，"
+                "需要区分两者：列表是 iterable 但不是 iterator。建议用 for 循环遍历生成器来体会惰性求值。"
+                "这道题考察迭代器的惰性取值与遍历协议，答错说明对逐元素消费的模型还不熟。"
+            )
+            concept_explanation = "能一次一个地按顺序吐出元素的取数器，for 循环背后就是迭代器。"
+        else:
+            solution = (
+                "思路正确。闭包是外层函数返回内层函数、内层函数记住外层作用域变量的一种结构"
+                "（来源：functions#函数）。例如 def outer(x): def inner(): return x; return inner 中，"
+                "inner 记住了 x。这一题考察对变量绑定与作用域的理解，你的答案完整覆盖了要点。"
+            )
+            concept_explanation = "外层函数返回内层函数，内层函数记住外层变量，这样的函数叫闭包。"
+        results.append(
+            {
+                "qid": qid,
+                "verdict": "wrong" if wrong else "correct",
+                "solution": solution,
+                "concept": concept,
+                "concept_explanation": concept_explanation,
+            }
+        )
+    by_concept = {}
+    for r in results:
+        agg = by_concept.setdefault(
+            r["concept"], {"concept": r["concept"], "wrong_count": 0, "total": 0, "question_refs": []}
+        )
+        agg["total"] += 1
+        agg["question_refs"].append(r["qid"])
+        if r["verdict"] != "correct":
+            agg["wrong_count"] += 1
+    stats = []
+    for agg in by_concept.values():
+        agg["percent"] = round(agg["wrong_count"] / agg["total"] * 100)
+        stats.append(agg)
+    return json.dumps({"results": results, "stats": stats}, ensure_ascii=False)
 
 
 def _next_exercise() -> str:
@@ -283,6 +355,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif _MARKER_CHECK in system:
             _stats["check"] += 1
             content = json.dumps(FAKE_CHECK_RESULT, ensure_ascii=False)
+        elif _MARKER_EXAM in system:
+            _stats["exam"] += 1
+            content = _exam_results(data)
+        elif _MARKER_CONCEPT in system:
+            _stats["concept"] += 1
+            content = json.dumps({"concept": "闭包"}, ensure_ascii=False)
         elif _MARKER_ASK in system:
             _stats["ask"] += 1
             content = FAKE_ASK_ANSWER

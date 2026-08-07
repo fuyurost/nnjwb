@@ -247,6 +247,52 @@ def test_get_curriculum_json(server_env):
     assert len(data["lessons"]) == 2
 
 
+def test_exam_route_returns_blind_questions(server_env):
+    _server, base, _ = server_env
+    status, body = _post(f"{base}/api/exam", {"count": 5})
+    assert status == 200
+    questions = json.loads(body)["questions"]
+    assert len(questions) == 5
+    leaked = (
+        "answer_index",
+        "answer",
+        "accepted",
+        "solution",
+        "reference_solution",
+        "explanation",
+        "source_annotations",
+    )
+    for q in questions:
+        assert q["qid"]
+        assert q["lesson_id"]
+        assert q["type"] in ("mcq", "fill_blank", "code")
+        assert q["question"]
+        for key in leaked:
+            assert key not in q
+
+
+def test_exam_route_defaults_and_filters(server_env):
+    _server, base, _ = server_env
+    status, body = _post(f"{base}/api/exam", {})
+    assert status == 200
+    assert len(json.loads(body)["questions"]) == 5  # 默认 5 题
+    status, body = _post(f"{base}/api/exam", {"count": 10, "lesson_ids": ["variables"]})
+    assert status == 200
+    questions = json.loads(body)["questions"]
+    assert len(questions) == 3
+    assert all(q["lesson_id"] == "variables" for q in questions)
+
+
+def test_errors_routes_registered(server_env):
+    _server, base, _ = server_env
+    status, body = _request("GET", f"{base}/api/errors")
+    assert status == 200
+    assert json.loads(body) == {"entries": [], "open": 0, "total": 0}
+    status, body = _post(f"{base}/api/errors/resolve", {"question_ref": "不存在的题"})
+    assert status == 200
+    assert json.loads(body) == {"ok": True, "resolved": 0}
+
+
 def test_unknown_route_404(server_env):
     _server, base, _ = server_env
     status, body = _request("GET", f"{base}/nope")

@@ -197,6 +197,46 @@ CHECK_SYSTEM = """你是 "NNJWB" 的批改老师。任务：根据题目与参�
 
 """ + CHECK_SCHEMA
 
+EXAM_SCHEMA = """考试批改输出 schema：
+- results: 数组，每项对应一道题：
+  - qid: 字符串，必须与输入题号一致（如 "Q1"）
+  - verdict: "correct" / "partial" / "wrong"（严格小写）
+  - solution: 中文字符串，正确思路 + 原文批注（引用语料原文与来源），≤2000 字
+  - concept: 该题考察的核心概念（短名词短语，如"闭包"）
+  - concept_explanation: 该概念的一句话白话解释
+- stats: 数组，按 concept 聚合的错误统计，每项：
+  - concept: 字符串
+  - wrong_count: 整数（该概念答错/部分答错题数）
+  - total: 整数（该概念出现题数）
+  - percent: 数字 0-100（wrong_count/total 的百分比）
+  - question_refs: 字符串数组（题目引用，如 "Q1 闭包误用"）"""
+
+EXAM_SYSTEM = """你是 "NNJWB" 的考试批改老师。任务：对一次考试的全部题目逐题批改，输出为单个 JSON 对象。
+
+批改要求：
+1. 按题号逐题判定 verdict：correct（完全正确）/ partial（部分正确，思路对但有关键疏漏）/ wrong（错误）。
+2. 每题给 solution：正确思路 + 原文批注，引用语料原文与来源（path#标题 或 url），完整保留原文表述，不压缩、不转述替代。
+3. 每题提取 concept：该题考察的核心概念（短名词短语，如"闭包"、"生成器表达式"、"变量绑定"）。
+4. 每题给 concept_explanation：该概念的一句话白话解释（术语首次出现括注白话）。
+5. 最后按 concept 聚合错误统计：wrong_count（该概念答错/部分答错题数）、total（该概念出现题数）、percent（wrong_count/total*100，四舍五入取整）、question_refs（题目引用，如 "Q1 闭包误用"）。
+6. 对开放题要宽容：认可合理思路与正确要点，不苛求措辞与唯一答案。
+7. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
+
+输出类型：考试批改（仅输出一个 JSON 对象，符合下面 schema）：
+
+""" + EXAM_SCHEMA
+
+CONCEPT_SYSTEM = """你是 "NNJWB" 的概念提取器。任务：根据题目与学生的错误回答，提取该题考察的核心概念，输出为单个 JSON 对象。
+
+要求：
+1. concept 必须是短名词短语（如"闭包"、"生成器表达式"、"变量绑定"），长度 ≤20 字。
+2. 概念要能概括题目与错误回答共同涉及的知识点，用于错题本按概念聚合。
+3. 除 JSON 对象外不得输出任何其他文字。
+
+输出类型：概念提取（仅输出一个 JSON 对象，符合 schema：{"concept": "短名词短语"}）"""
+
 
 def build_ask_messages(ctx_text: str, lesson_label: str, history: list[dict], question: str) -> list[dict]:
     """组装答疑消息：语料上下文 + 当前课程 + 历史对话（学生/助教行）+ 新提问。"""
@@ -290,6 +330,40 @@ def build_check_messages(question: str, reference: str, answer: str, type: str) 
     parts.append("请给出批改结果 JSON。")
     return [
         {"role": "system", "content": CHECK_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def build_exam_messages(questions: list[dict], answers: list[dict]) -> list[dict]:
+    """组装考试批改消息：题目与答案都按题号渲染成列表。"""
+    q_lines: list[str] = []
+    for q in questions:
+        qid = q.get("qid") or "Q?"
+        qtype = q.get("type") or ""
+        q_lines.append(f"{qid}（{qtype}）：{q.get('question', '')}")
+    a_lines: list[str] = []
+    for a in answers:
+        qid = a.get("qid") or "Q?"
+        a_lines.append(f"{qid}：{a.get('answer', '')}")
+    parts: list[str] = [
+        "考试题目（按题号）：\n" + "\n".join(q_lines),
+        "学生答案（按题号）：\n" + "\n".join(a_lines),
+        "请逐题批改，输出考试批改 JSON。",
+    ]
+    return [
+        {"role": "system", "content": EXAM_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def build_concept_messages(question: str, answer: str, explanation: str | None = None) -> list[dict]:
+    """组装概念提取消息：题目 + 学生错误回答（+ 可选讲解/解析）。"""
+    parts: list[str] = [f"题目：{question}", f"学生回答：{answer}"]
+    if explanation:
+        parts.append(f"讲解/解析：{explanation}")
+    parts.append("请提取核心概念 JSON。")
+    return [
+        {"role": "system", "content": CONCEPT_SYSTEM},
         {"role": "user", "content": "\n\n".join(parts)},
     ]
 

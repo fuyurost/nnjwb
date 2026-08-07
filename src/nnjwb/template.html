@@ -557,6 +557,74 @@ body.drawer-open { overflow: hidden; }
 }
 .snackbar.show { transform: translateX(-50%) translateY(0); opacity: 1; }
 
+/* 考试会话 + 错题本 */
+.note-bar {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 18px; padding: 10px 14px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-md);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-size: 13.5px;
+}
+.exam-config { display: flex; align-items: center; gap: 12px; margin: 4px 0 20px; flex-wrap: wrap; }
+.exam-config label { font-size: 14px; color: var(--md-on-surface-variant); }
+.select {
+  height: 40px; padding: 0 12px;
+  border: 1px solid var(--md-outline);
+  border-radius: var(--md-shape-sm);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font-family: inherit; font-size: 14px;
+}
+.exam-questions { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.exam-q-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.exam-q-index { font-weight: 600; color: var(--md-primary); }
+.type-badge {
+  font-size: 12px; padding: 1px 10px; border-radius: 12px;
+  background: var(--md-surface-variant); color: var(--md-on-surface-variant);
+}
+.opt.sel { border-color: var(--md-primary); background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.exam-actions { margin: 22px 0 8px; }
+.concept-chip {
+  display: inline-block; font-size: 12.5px; padding: 2px 12px; border-radius: 12px;
+  background: var(--md-primary-container); color: var(--md-on-primary-container);
+  margin-left: 8px;
+}
+.exam-stats { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.exam-stat {
+  border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md);
+  padding: 12px 16px;
+}
+.exam-stat-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.exam-stat-concept { font-weight: 600; }
+.exam-stat-count { color: var(--md-on-surface-variant); font-size: 13.5px; }
+.exam-stat-bar { height: 6px; border-radius: 3px; margin-top: 10px; background: var(--md-surface-container-high); overflow: hidden; }
+.exam-stat-bar > i { display: block; height: 100%; background: var(--md-error); }
+.exam-stat-refs { margin-top: 8px; font-size: 12.5px; color: var(--md-on-surface-variant); }
+.err-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.err-stats { display: flex; gap: 8px; margin: 0 0 14px; }
+.err-count-badge {
+  background: var(--md-surface-variant); color: var(--md-on-surface-variant);
+  font-size: 13px; padding: 4px 14px; border-radius: 16px;
+}
+.err-list { display: flex; flex-direction: column; gap: 10px; }
+.err-item {
+  border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md);
+  padding: 12px 16px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.err-item.resolved { opacity: 0.62; }
+.err-item-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.err-concept { font-weight: 600; font-size: 15px; }
+.src-badge { font-size: 12px; padding: 1px 10px; border-radius: 12px; background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.status-badge { font-size: 12px; padding: 1px 10px; border-radius: 12px; }
+.status-badge.open { background: var(--md-error-container); color: var(--md-on-error-container); }
+.status-badge.resolved { background: var(--md-success-container); color: var(--md-success); }
+.err-qref { font-size: 13px; color: var(--md-on-surface-variant); }
+.err-time { font-size: 12px; color: var(--md-on-surface-variant); }
+.empty-tip { color: var(--md-on-surface-variant); font-size: 14px; padding: 18px 4px; }
+
 @media (max-width: 860px) {
   #app { flex-direction: column; }
   #sidebar {
@@ -847,27 +915,46 @@ body.drawer-open { overflow: hidden; }
     if (h.indexOf("#/review") === 0) {
       return { name: "review" };
     }
+    if (LIVE && h.indexOf("#/exam") === 0) {
+      return { name: "exam" };
+    }
+    if (LIVE && h.indexOf("#/errors") === 0) {
+      return { name: "errors" };
+    }
     return { name: "dashboard" };
+  }
+
+  /* 考试进行中（已开始、未完成）：锁文档 —— 隐藏课程/复习入口，防止查看答案。 */
+  function examLocked() {
+    return LIVE && examState && examState.started && !examState.done;
   }
 
   function renderSidebar() {
     var nav = document.getElementById("side-nav");
     var h = "";
     h += '<a class="nav-link" href="#/dashboard">首页·进度</a>';
-    var due = dueCards().length;
-    h += '<a class="nav-link" href="#/review">滚动复习';
-    if (due > 0) h += '<span class="nav-badge">' + due + '</span>';
-    h += '</a>';
+    if (!examLocked()) {
+      var due = dueCards().length;
+      h += '<a class="nav-link" href="#/review">滚动复习';
+      if (due > 0) h += '<span class="nav-badge">' + due + '</span>';
+      h += '</a>';
+    }
+    if (LIVE) {
+      h += '<a class="nav-link" href="#/exam">考试</a>';
+      h += '<a class="nav-link" href="#/errors">错题本</a>';
+    }
     nav.innerHTML = h;
     var ls = document.getElementById("side-lessons");
     var s = "";
-    for (var i = 0; i < L.length; i++) {
-      var les = L[i];
-      var done = lessonDone(les);
-      s += '<a class="lesson-item' + (done ? " done" : "") + '" href="#/lesson/' + encodeURIComponent(les.id) + '">';
-      s += '<span class="dot' + (done ? " filled" : "") + '"></span>';
-      s += '<span class="lesson-name">' + escapeHtml(les.title) + '</span>';
-      s += '</a>';
+    if (!examLocked()) {
+      for (var i = 0; i < L.length; i++) {
+        var les = L[i];
+        var done = lessonDone(les);
+        s += '<a class="lesson-item' + (done ? " done" : "") + '" href="#/lesson/' + encodeURIComponent(les.id) + '">';
+        s += '<span class="dot' + (done ? " filled" : "") + '"></span>';
+        s += '<span class="lesson-name">' + escapeHtml(les.title) + '</span>';
+        s += '</a>';
+      }
     }
     ls.innerHTML = s;
   }
@@ -1127,6 +1214,24 @@ body.drawer-open { overflow: hidden; }
     box.className = "ex-widget";
     container.appendChild(box);
 
+    /* 错题本钩子：仅课程学习 / 滚动复习（LIVE）模式跟踪答错与复习答对。 */
+    var tracked = LIVE && !!(opts && (opts.mode === "lesson" || opts.mode === "review"));
+
+    function reportWrong(answerText, explanation) {
+      if (!tracked) return;
+      apiPostSilent("/api/errors", {
+        question: st.question || "",
+        answer: answerText || "",
+        explanation: explanation || null,
+        source: (opts.mode === "review") ? "滚动复习" : "课程练习"
+      });
+    }
+
+    function reportResolve() {
+      if (!tracked || opts.mode !== "review") return;
+      apiPostSilent("/api/errors/resolve", { question_ref: st.question || "" });
+    }
+
     var feedbackEl = document.createElement("div");
     feedbackEl.className = "feedback hidden";
 
@@ -1143,6 +1248,11 @@ body.drawer-open { overflow: hidden; }
           if (graded) return;
           graded = true;
           gradeCard(les, stepIdx, level);
+          if (level === 0) {
+            reportWrong(ta ? ta.value : "", st.explanation);
+          } else if (opts.mode === "review") {
+            reportResolve();
+          }
           gradeRow.classList.add("hidden");
           if (opts.onFinish) opts.onFinish();
         });
@@ -1183,6 +1293,8 @@ body.drawer-open { overflow: hidden; }
               var btns = box.querySelectorAll(".opt");
               if (btns[correctIdx]) btns[correctIdx].classList.add("right");
             }
+            if (!ok) reportWrong(options[oi], st.explanation);
+            else if (opts.mode === "review") reportResolve();
             var expl = md(st.explanation || "");
             if (ok) {
               showFeedback("ok", '<div class="fb-title">回答正确！</div><div class="md">' + expl + '</div>');
@@ -1240,6 +1352,8 @@ body.drawer-open { overflow: hidden; }
         } else {
           showFeedback("no", '<div class="fb-title">回答错误。</div><div class="md">参考答案：' + escapeHtml(String(st.answer)) + '</div><div class="md">' + expl + '</div>');
         }
+        if (!ok) reportWrong(input.value, st.explanation);
+        else if (opts.mode === "review") reportResolve();
         showGrades();
       }
 
@@ -1404,6 +1518,442 @@ body.drawer-open { overflow: hidden; }
     content.appendChild(footerEl());
   }
 
+  /* ---- 考试会话 ---- */
+
+  function examTypeLabel(t) {
+    if (t === "mcq") return "单选";
+    if (t === "fill_blank") return "填空";
+    if (t === "code") return "代码";
+    if (t === "open") return "开放";
+    return escapeHtml(String(t || ""));
+  }
+
+  function examQuestionCard(q) {
+    var card = document.createElement("div");
+    card.className = "step-card exercise";
+    var head = document.createElement("div");
+    head.className = "exam-q-head";
+    var idx = document.createElement("span");
+    idx.className = "exam-q-index";
+    idx.textContent = "第 " + q.qid + " 题";
+    var tbadge = document.createElement("span");
+    tbadge.className = "type-badge";
+    tbadge.textContent = examTypeLabel(q.type);
+    head.appendChild(idx);
+    head.appendChild(tbadge);
+    card.appendChild(head);
+    var qbody = document.createElement("div");
+    qbody.className = "md";
+    qbody.innerHTML = md(q.question || "");
+    card.appendChild(qbody);
+    if (q.type === "mcq") {
+      var opts = q.options || [];
+      for (var o = 0; o < opts.length; o++) {
+        (function (oi) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.className = "opt" + (examState.selected[q.qid] === oi ? " sel" : "");
+          b.textContent = opts[oi];
+          b.addEventListener("click", function () {
+            examState.selected[q.qid] = oi;
+            examState.answers[q.qid] = opts[oi];
+            var all = card.querySelectorAll(".opt");
+            for (var j = 0; j < all.length; j++) {
+              all[j].classList.toggle("sel", all[j] === b);
+            }
+          });
+          card.appendChild(b);
+        })(o);
+      }
+    } else if (q.type === "fill_blank") {
+      var input = document.createElement("input");
+      input.type = "text";
+      input.className = "fill-input";
+      input.placeholder = "请输入答案";
+      input.value = examState.answers[q.qid] || "";
+      input.addEventListener("input", function () {
+        examState.answers[q.qid] = input.value;
+      });
+      var row = document.createElement("div");
+      row.className = "fill-row";
+      row.appendChild(input);
+      card.appendChild(row);
+    } else {
+      var struct = document.createElement("div");
+      struct.className = "open-struct";
+      struct.innerHTML = openSectionsHtml(q);
+      card.appendChild(struct);
+      var ta = document.createElement("textarea");
+      ta.className = "code-input";
+      ta.placeholder = "在这里写下你的回答";
+      ta.value = examState.answers[q.qid] || "";
+      ta.addEventListener("input", function () {
+        examState.answers[q.qid] = ta.value;
+      });
+      card.appendChild(ta);
+    }
+    return card;
+  }
+
+  function renderExam(main) {
+    var content = document.createElement("div");
+    content.className = "content";
+    main.innerHTML = "";
+    main.appendChild(content);
+    var h1 = document.createElement("h1");
+    h1.className = "page-title";
+    h1.textContent = "考试";
+    content.appendChild(h1);
+
+    if (!examState || !examState.started) {
+      var note = document.createElement("div");
+      note.className = "note-bar";
+      note.textContent = "考试模式：不提供文档查看，提交后统一批改";
+      content.appendChild(note);
+      var cfg = document.createElement("div");
+      cfg.className = "exam-config";
+      var label = document.createElement("label");
+      label.textContent = "题目数量";
+      label.setAttribute("for", "exam-count");
+      var select = document.createElement("select");
+      select.className = "select";
+      select.id = "exam-count";
+      var choices = [3, 5, 8, 10];
+      for (var c = 0; c < choices.length; c++) {
+        var optEl = document.createElement("option");
+        optEl.value = String(choices[c]);
+        optEl.textContent = choices[c] + " 题";
+        if (choices[c] === 5) optEl.selected = true;
+        select.appendChild(optEl);
+      }
+      var startBtn = document.createElement("button");
+      startBtn.type = "button";
+      startBtn.className = "btn primary";
+      startBtn.textContent = "开始考试";
+      startBtn.addEventListener("click", function () {
+        startBtn.disabled = true;
+        startBtn.textContent = "出题中…";
+        apiPost("/api/exam", { count: parseInt(select.value, 10) || 5 }, function (res) {
+          startBtn.disabled = false;
+          startBtn.textContent = "开始考试";
+          if (res.error) return;
+          var questions = res.questions || [];
+          if (!questions.length) {
+            snackbar("出题失败：课程没有可用练习题");
+            return;
+          }
+          examState = {
+            count: questions.length,
+            questions: questions,
+            answers: {},
+            selected: {},
+            started: true,
+            done: false,
+            results: null,
+            stats: null
+          };
+          render();
+        });
+      });
+      cfg.appendChild(label);
+      cfg.appendChild(select);
+      cfg.appendChild(startBtn);
+      content.appendChild(cfg);
+      content.appendChild(footerEl());
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    if (examState.done) {
+      renderExamResults(content);
+      return;
+    }
+
+    var note2 = document.createElement("div");
+    note2.className = "note-bar";
+    note2.textContent = "考试模式：不提供文档查看，提交后统一批改";
+    content.appendChild(note2);
+    var list = document.createElement("div");
+    list.className = "exam-questions";
+    for (var i = 0; i < examState.questions.length; i++) {
+      list.appendChild(examQuestionCard(examState.questions[i]));
+    }
+    content.appendChild(list);
+    var actions = document.createElement("div");
+    actions.className = "exam-actions";
+    var submitBtn = document.createElement("button");
+    submitBtn.type = "button";
+    submitBtn.className = "btn primary";
+    submitBtn.textContent = "提交考试";
+    submitBtn.addEventListener("click", function () {
+      if (submitBtn.disabled) return;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "批改中…";
+      var answers = examState.questions.map(function (q) {
+        return { qid: q.qid, answer: examState.answers[q.qid] || "" };
+      });
+      apiPost("/api/exam/submit", { questions: examState.questions, answers: answers }, function (res) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "提交考试";
+        if (res.error) return;
+        examState.results = res.results || [];
+        examState.stats = res.stats || [];
+        examState.done = true;
+        render();
+      });
+    });
+    actions.appendChild(submitBtn);
+    content.appendChild(actions);
+    content.appendChild(footerEl());
+    highlightScope(content);
+    window.scrollTo(0, 0);
+  }
+
+  function renderExamResults(content) {
+    var doneTitle = document.createElement("div");
+    doneTitle.className = "review-done-title";
+    doneTitle.textContent = "考试完成";
+    content.appendChild(doneTitle);
+    var hint = document.createElement("div");
+    hint.className = "note-bar";
+    hint.textContent = "已记录到错题本与考试记录";
+    content.appendChild(hint);
+
+    var byQid = {};
+    for (var r = 0; r < examState.results.length; r++) {
+      byQid[examState.results[r].qid] = examState.results[r];
+    }
+    var list = document.createElement("div");
+    list.className = "exam-questions";
+    for (var i = 0; i < examState.questions.length; i++) {
+      var q = examState.questions[i];
+      var card = document.createElement("div");
+      card.className = "step-card exercise";
+      var head = document.createElement("div");
+      head.className = "exam-q-head";
+      var idx = document.createElement("span");
+      idx.className = "exam-q-index";
+      idx.textContent = "第 " + q.qid + " 题";
+      head.appendChild(idx);
+      var res = byQid[q.qid];
+      var badge = document.createElement("span");
+      badge.className = "verdict hidden";
+      if (res) {
+        badge.textContent = res.verdict === "correct" ? "正确" : (res.verdict === "partial" ? "部分正确" : "不正确");
+        badge.className = "verdict " + (res.verdict === "correct" ? "ok" : (res.verdict === "partial" ? "part" : "no"));
+      } else {
+        badge.textContent = "未批改";
+        badge.className = "verdict part";
+      }
+      head.appendChild(badge);
+      if (res && res.concept) {
+        var chip = document.createElement("span");
+        chip.className = "concept-chip";
+        chip.textContent = res.concept;
+        head.appendChild(chip);
+      }
+      card.appendChild(head);
+      var qbody = document.createElement("div");
+      qbody.className = "md";
+      qbody.innerHTML = md(q.question || "");
+      card.appendChild(qbody);
+      if (res && res.solution) {
+        var sol = document.createElement("div");
+        sol.className = "open-section";
+        var solTitle = document.createElement("div");
+        solTitle.className = "open-section-title";
+        solTitle.textContent = "题解";
+        var solBody = document.createElement("div");
+        solBody.className = "md";
+        solBody.innerHTML = md(res.solution);
+        sol.appendChild(solTitle);
+        sol.appendChild(solBody);
+        card.appendChild(sol);
+      }
+      if (res && res.concept_explanation) {
+        var ce = document.createElement("div");
+        ce.className = "open-section";
+        var ceTitle = document.createElement("div");
+        ceTitle.className = "open-section-title";
+        ceTitle.textContent = "概念";
+        var ceBody = document.createElement("div");
+        ceBody.className = "md";
+        ceBody.innerHTML = md(res.concept_explanation);
+        ce.appendChild(ceTitle);
+        ce.appendChild(ceBody);
+        card.appendChild(ce);
+      }
+      list.appendChild(card);
+    }
+    content.appendChild(list);
+
+    if (examState.stats && examState.stats.length) {
+      var secTitle = document.createElement("div");
+      secTitle.className = "section-title";
+      secTitle.textContent = "错误统计（按概念）";
+      content.appendChild(secTitle);
+      var statsBox = document.createElement("div");
+      statsBox.className = "exam-stats";
+      for (var s = 0; s < examState.stats.length; s++) {
+        var st = examState.stats[s];
+        var box = document.createElement("div");
+        box.className = "exam-stat";
+        var head2 = document.createElement("div");
+        head2.className = "exam-stat-head";
+        var cname = document.createElement("span");
+        cname.className = "exam-stat-concept";
+        cname.textContent = st.concept || "";
+        var cnt = document.createElement("span");
+        cnt.className = "exam-stat-count";
+        cnt.textContent = "答错 " + (st.wrong_count || 0) + "/" + (st.total || 0) + " 题 · " + (st.percent || 0) + "%";
+        head2.appendChild(cname);
+        head2.appendChild(cnt);
+        box.appendChild(head2);
+        var bar = document.createElement("div");
+        bar.className = "exam-stat-bar";
+        var fill = document.createElement("i");
+        var pct = Math.max(0, Math.min(100, st.percent || 0));
+        fill.style.width = pct + "%";
+        bar.appendChild(fill);
+        box.appendChild(bar);
+        if (st.question_refs && st.question_refs.length) {
+          var refs = document.createElement("div");
+          refs.className = "exam-stat-refs";
+          refs.textContent = "题目：" + st.question_refs.join("、");
+          box.appendChild(refs);
+        }
+        statsBox.appendChild(box);
+      }
+      content.appendChild(statsBox);
+    }
+
+    var actions = document.createElement("div");
+    actions.className = "exam-actions";
+    var backBtn = document.createElement("a");
+    backBtn.className = "btn primary";
+    backBtn.href = "#/dashboard";
+    backBtn.textContent = "完成";
+    backBtn.addEventListener("click", function () {
+      examState = null;
+    });
+    actions.appendChild(backBtn);
+    content.appendChild(actions);
+    content.appendChild(footerEl());
+    highlightScope(content);
+    window.scrollTo(0, 0);
+  }
+
+  /* ---- 错题本 ---- */
+
+  function renderErrors(main) {
+    var content = document.createElement("div");
+    content.className = "content";
+    main.innerHTML = "";
+    main.appendChild(content);
+    var head = document.createElement("div");
+    head.className = "err-head";
+    var h1 = document.createElement("h1");
+    h1.className = "page-title";
+    h1.textContent = "错题本";
+    head.appendChild(h1);
+    var statsBox = document.createElement("div");
+    statsBox.className = "err-stats";
+    head.appendChild(statsBox);
+    content.appendChild(head);
+
+    var chips = document.createElement("div");
+    chips.className = "chips";
+    var filters = [["all", "全部"], ["open", "未解决"], ["resolved", "已解决"]];
+    var filterState = "all";
+    var listBox = document.createElement("div");
+    listBox.className = "err-list";
+    content.appendChild(chips);
+    content.appendChild(listBox);
+
+    function renderList(entries) {
+      listBox.innerHTML = "";
+      var shown = entries.filter(function (e) {
+        if (filterState === "open") return e.status === "open";
+        if (filterState === "resolved") return e.status === "resolved";
+        return true;
+      });
+      if (!shown.length) {
+        var tip = document.createElement("div");
+        tip.className = "empty-tip";
+        tip.textContent = filterState === "all" ? "还没有错题记录。" : "该筛选下没有记录。";
+        listBox.appendChild(tip);
+        return;
+      }
+      for (var i = 0; i < shown.length; i++) {
+        var e = shown[i];
+        var item = document.createElement("div");
+        item.className = "err-item" + (e.status === "resolved" ? " resolved" : "");
+        var row = document.createElement("div");
+        row.className = "err-item-head";
+        var concept = document.createElement("span");
+        concept.className = "err-concept";
+        concept.textContent = e.concept || "（未分类）";
+        var src = document.createElement("span");
+        src.className = "src-badge";
+        src.textContent = e.source === "exam" ? "考试" : (e.source || "课程练习");
+        var status = document.createElement("span");
+        status.className = "status-badge " + (e.status === "resolved" ? "resolved" : "open");
+        status.textContent = e.status === "resolved" ? "已解决" : "未解决";
+        row.appendChild(concept);
+        row.appendChild(src);
+        row.appendChild(status);
+        item.appendChild(row);
+        if (e.question_ref) {
+          var qref = document.createElement("div");
+          qref.className = "err-qref";
+          qref.textContent = e.question_ref;
+          item.appendChild(qref);
+        }
+        if (e.created_at) {
+          var time = document.createElement("div");
+          time.className = "err-time";
+          time.textContent = e.created_at;
+          item.appendChild(time);
+        }
+        listBox.appendChild(item);
+      }
+    }
+
+    apiGet("/api/errors", function (res) {
+      if (res.error) return;
+      var entries = res.entries || [];
+      statsBox.innerHTML = "";
+      var openBadge = document.createElement("span");
+      openBadge.className = "err-count-badge";
+      openBadge.textContent = "未解决 " + (res.open || 0);
+      var totalBadge = document.createElement("span");
+      totalBadge.className = "err-count-badge";
+      totalBadge.textContent = "共 " + (res.total || 0) + " 条";
+      statsBox.appendChild(openBadge);
+      statsBox.appendChild(totalBadge);
+      renderList(entries);
+      for (var f = 0; f < filters.length; f++) {
+        (function (key, label) {
+          var chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "chip" + (key === filterState ? " active" : "");
+          chip.textContent = label;
+          chip.addEventListener("click", function () {
+            filterState = key;
+            var all = chips.querySelectorAll(".chip");
+            for (var j = 0; j < all.length; j++) {
+              all[j].classList.toggle("active", all[j] === chip);
+            }
+            renderList(entries);
+          });
+          chips.appendChild(chip);
+        })(filters[f][0], filters[f][1]);
+      }
+    });
+    content.appendChild(footerEl());
+    window.scrollTo(0, 0);
+  }
+
   function render() {
     var r = route();
     var main = document.getElementById("main");
@@ -1411,10 +1961,17 @@ body.drawer-open { overflow: hidden; }
       renderLesson(main, r.id);
     } else if (r.name === "review") {
       renderReview(main);
+    } else if (r.name === "exam") {
+      closeDrawer();
+      renderExam(main);
+    } else if (r.name === "errors") {
+      renderErrors(main);
     } else {
       renderDashboard(main);
     }
     renderSidebar();
+    /* 考试界面不提供 AI 助教入口（数据隔离）。 */
+    if (fabEl) fabEl.classList.toggle("hidden", r.name === "exam");
   }
 
   /* ---- LIVE 模式（本地后端服务，http/https 下启用） ---- */
@@ -1423,6 +1980,9 @@ body.drawer-open { overflow: hidden; }
   var liveHistory = [];
   var currentLiveExercise = null;
   var snackbarEl = null;
+  var fabEl = null;
+  /* 考试会话状态：started=已开考，done=已提交出结果。answers 按 qid 存答案文本。 */
+  var examState = null; // { count, questions, answers, started, done, results, stats }
 
   function snackbar(msg) {
     if (!snackbarEl) {
@@ -1463,6 +2023,42 @@ body.drawer-open { overflow: hidden; }
       cb({ error: "网络错误，无法连接本地服务" });
     };
     xhr.send(JSON.stringify(body));
+  }
+
+  function apiGet(path, cb) {
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", path, true);
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      var res = null;
+      try {
+        res = JSON.parse(xhr.responseText || "null");
+      } catch (e) {
+        res = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && res && !res.error) {
+        cb(res);
+        return;
+      }
+      var msg = (res && res.error) ? res.error : "请求失败（" + xhr.status + "）";
+      snackbar(msg);
+      cb({ error: msg });
+    };
+    xhr.onerror = function () {
+      snackbar("网络错误，无法连接本地服务");
+      cb({ error: "网络错误，无法连接本地服务" });
+    };
+    xhr.send();
+  }
+
+  /* 错题本钩子：fire-and-forget，失败不打扰学生。 */
+  function apiPostSilent(path, body) {
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", path, true);
+      xhr.setRequestHeader("Content-Type", "application/json");
+      xhr.send(JSON.stringify(body));
+    } catch (e) {}
   }
 
   function openDrawer() {
@@ -1629,6 +2225,7 @@ body.drawer-open { overflow: hidden; }
     fab.textContent = "AI 助教";
     fab.addEventListener("click", openDrawer);
     document.body.appendChild(fab);
+    fabEl = fab;
 
     var scrim = document.createElement("div");
     scrim.className = "drawer-scrim hidden";
