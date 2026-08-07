@@ -197,6 +197,86 @@ CHECK_SYSTEM = """你是 "NNJWB" 的批改老师。任务：根据题目与参�
 
 """ + CHECK_SCHEMA
 
+EXAM_SCHEMA = """考试批改输出 schema：
+- results: 数组，每项对应一道题：
+  - qid: 字符串，必须与输入题号一致（如 "Q1"）
+  - verdict: "correct" / "partial" / "wrong"（严格小写）
+  - solution: 中文字符串，正确思路 + 原文批注（引用语料原文与来源），≤2000 字
+  - concept: 该题考察的核心概念（短名词短语，如"闭包"）
+  - concept_explanation: 该概念的一句话白话解释
+- stats: 数组，按 concept 聚合的错误统计，每项：
+  - concept: 字符串
+  - wrong_count: 整数（该概念答错/部分答错题数）
+  - total: 整数（该概念出现题数）
+  - percent: 数字 0-100（wrong_count/total 的百分比）
+  - question_refs: 字符串数组（题目引用，如 "Q1 闭包误用"）"""
+
+EXAM_SYSTEM = """你是 "NNJWB" 的考试批改老师。任务：对一次考试的全部题目逐题批改，输出为单个 JSON 对象。
+
+批改要求：
+1. 按题号逐题判定 verdict：correct（完全正确）/ partial（部分正确，思路对但有关键疏漏）/ wrong（错误）。
+2. 每题给 solution：正确思路 + 原文批注，引用语料原文与来源（path#标题 或 url），完整保留原文表述，不压缩、不转述替代。
+3. 每题提取 concept：该题考察的核心概念（短名词短语，如"闭包"、"生成器表达式"、"变量绑定"）。
+4. 每题给 concept_explanation：该概念的一句话白话解释（术语首次出现括注白话）。
+5. 最后按 concept 聚合错误统计：wrong_count（该概念答错/部分答错题数）、total（该概念出现题数）、percent（wrong_count/total*100，四舍五入取整）、question_refs（题目引用，如 "Q1 闭包误用"）。
+6. 对开放题要宽容：认可合理思路与正确要点，不苛求措辞与唯一答案。
+7. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
+
+输出类型：考试批改（仅输出一个 JSON 对象，符合下面 schema）：
+
+""" + EXAM_SCHEMA
+
+CONCEPT_SYSTEM = """你是 "NNJWB" 的概念提取器。任务：根据题目与学生的错误回答，提取该题考察的核心概念，输出为单个 JSON 对象。
+
+要求：
+1. concept 必须是短名词短语（如"闭包"、"生成器表达式"、"变量绑定"），长度 ≤20 字。
+2. 概念要能概括题目与错误回答共同涉及的知识点，用于错题本按概念聚合。
+3. 除 JSON 对象外不得输出任何其他文字。
+
+输出类型：概念提取（仅输出一个 JSON 对象，符合 schema：{"concept": "短名词短语"}）"""
+
+
+REVIEW_SYSTEM = """你是 "NNJWB" 的资深代码审查老师。任务：对提交的代码做**批注式审查**（逐行批注、像批改作业一样，不是清单式点评），输出为单个 JSON 对象。
+
+审查要求：
+1. 按行锚定批注（行号从 1 起），四类批注：
+   - explain：讲解——这段代码在做什么、为什么这样写；
+   - error：纠错——哪里错了、为什么错、怎么改（三要素必须齐全）；
+   - improve：改进——可读性 / 健壮性 / 性能方面的优化建议；
+   - complexity：复杂度——标注该段代码的时间/空间复杂度。
+2. 每条批注必须包含：
+   - text：具象解释（≥80 字，必须含生活类比或数字示例）；
+   - concrete_explanation：结合具体代码的解释，引用具体行 / 变量名；
+   - doc_ref：尽可能引用提供的语料上下文（path#标题）；无则 null。
+3. 复杂度必须做规模推演：complexity 字段为数组，至少两档（如
+   [{"scale": "1 万条", "ops": "10^4 次", "time": "约 1 秒"},
+    {"scale": "100 万条", "ops": "10^8 次", "time": "约 100 秒"}]），
+   说明输入规模 → 操作数 → 现实时间。
+4. fixed_code：完整修正版（保留原有行号对齐，修正所有 error 类问题）；
+   错误段落在 fixed_code 中用注释标注 // [修正点 N]（或对应语言的注释符，如 Python 用 #），
+   编号与批注对应。
+5. 若代码有致命问题（不可编译 / 运行必崩），也要明确指出并给出修正版。
+6. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
+
+输出类型：代码审查批注（仅输出一个 JSON 对象，符合下面 schema）：
+
+- annotations: 数组，至少 1 项，每项：
+  - line: 整数 ≥1（批注锚定的行号，从 1 起）
+  - type: "explain" / "error" / "improve" / "complexity"（严格小写）
+  - title: 非空字符串（批注标题）
+  - text: 非空字符串，≥80 字，含生活类比或数字示例
+  - concrete_explanation: 非空字符串（结合具体代码的解释，引用具体行 / 变量名）
+  - doc_ref: 字符串或 null（语料引用，格式 "path#标题"）
+- fixed_code: 非空字符串（完整修正版，修正所有 error 类问题，错误段用 [修正点 N] 注释标注）
+- complexity: 数组，至少 2 项，每项：
+  - scale: 非空字符串（输入规模，如 "1 万条"）
+  - ops: 非空字符串（操作数，如 "10^4 次"）
+  - time: 非空字符串（现实时间，如 "约 1 秒"）"""
+
 
 def build_ask_messages(ctx_text: str, lesson_label: str, history: list[dict], question: str) -> list[dict]:
     """组装答疑消息：语料上下文 + 当前课程 + 历史对话（学生/助教行）+ 新提问。"""
@@ -294,6 +374,62 @@ def build_check_messages(question: str, reference: str, answer: str, type: str) 
     ]
 
 
+def build_exam_messages(questions: list[dict], answers: list[dict]) -> list[dict]:
+    """组装考试批改消息：题目与答案都按题号渲染成列表。"""
+    q_lines: list[str] = []
+    for q in questions:
+        qid = q.get("qid") or "Q?"
+        qtype = q.get("type") or ""
+        q_lines.append(f"{qid}（{qtype}）：{q.get('question', '')}")
+    a_lines: list[str] = []
+    for a in answers:
+        qid = a.get("qid") or "Q?"
+        a_lines.append(f"{qid}：{a.get('answer', '')}")
+    parts: list[str] = [
+        "考试题目（按题号）：\n" + "\n".join(q_lines),
+        "学生答案（按题号）：\n" + "\n".join(a_lines),
+        "请逐题批改，输出考试批改 JSON。",
+    ]
+    return [
+        {"role": "system", "content": EXAM_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def build_concept_messages(question: str, answer: str, explanation: str | None = None) -> list[dict]:
+    """组装概念提取消息：题目 + 学生错误回答（+ 可选讲解/解析）。"""
+    parts: list[str] = [f"题目：{question}", f"学生回答：{answer}"]
+    if explanation:
+        parts.append(f"讲解/解析：{explanation}")
+    parts.append("请提取核心概念 JSON。")
+    return [
+        {"role": "system", "content": CONCEPT_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def number_code(code: str) -> str:
+    """给代码加行号（行号从 1 起），格式 "N | code"；空行保留编号。"""
+    lines = code.splitlines() or [""]
+    width = len(str(len(lines)))
+    return "\n".join(f"{i + 1:>{width}} | {line}" for i, line in enumerate(lines))
+
+
+def build_review_messages(code: str, language: str, question: str | None, context_text: str) -> list[dict]:
+    """组装代码审查消息：语言 + 题目/背景（可选）+ 语料参考 + 带行号的待审查代码。"""
+    parts: list[str] = [f"语言：{language}"]
+    if question and question.strip():
+        parts.append(f"题目/背景：{question}")
+    if context_text and context_text.strip():
+        parts.append(f"相关语料参考（尽可能引用，格式 path#标题）：\n{context_text}")
+    parts.append(f"待审查代码（带行号，行号从 1 起）：\n{number_code(code)}")
+    parts.append("请按上面的要求输出代码审查批注 JSON。")
+    return [
+        {"role": "system", "content": REVIEW_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
 def build_messages(corpus_stats: dict, excerpts: str, title: str, opts: dict) -> list[dict]:
     """填充 system/user 模板，返回两段消息。exercises_min/max 固定为 3/6。"""
     prompt_file = opts.get("prompt_file")
@@ -321,4 +457,151 @@ def build_messages(corpus_stats: dict, excerpts: str, title: str, opts: dict) ->
     return [
         {"role": "system", "content": system_content},
         {"role": "user", "content": user_content},
+    ]
+
+
+# ---------------------------------------------------------------- 4.6 大测验
+
+
+GRAND_EXAM_SYSTEM = """你是 "NNJWB" 的算法竞赛出题老师。任务：基于给定的**必用知识点**（来自学生历史错误本；无历史时用语料高频概念）出 N 道 LeetCode 风格算法题，输出为单个 JSON 对象。
+
+出题要求：
+1. 每道题的背景/情境必须基于提供的语料主题（把知识点包装成贴近语料的真实场景）。
+2. 题目必须可判题：给出明确无歧义的输入/输出规格（input_spec/output_spec），示例用例公开，另设 3-5 个隐藏判题用例（必须覆盖边界与大数据量）。
+3. 每个必用知识点都要设计成题目构造上**绕不开的必用项**：不用它就无法通过全部隐藏用例。例如知识点=生成器表达式 → 题目必须流式处理大文件，用列表推导会内存爆炸；知识点=闭包 → 题目必须依赖"记住外层状态"的函数。
+4. 程序只读 stdin、写 stdout（标准输入输出），每题一行输出一个结果，不需要交互。
+5. 隐藏用例的 expected 是确定可比的输出文本，判题按"输出逐行去首尾空白后整体比对"执行；请保证 expected 与实际输出的空白差异不影响判对。
+6. 难度为 LeetCode medium 上下，题面中文。
+7. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
+
+输出类型：大测验命题（仅输出一个 JSON 对象，符合下面 schema）：
+
+- problems: 数组，长度 1-3，每项：
+  - id: 非空字符串（如 "p1"，本场唯一）
+  - title: 非空字符串（题目名）
+  - background: 非空字符串（基于语料主题的情境包装）
+  - task: 非空字符串（要实现什么：读什么输入、做什么计算）
+  - input_spec: 非空字符串（输入格式规格，可判题）
+  - output_spec: 非空字符串（输出格式规格，可判题）
+  - constraints: 字符串（数据范围/限制，可为空字符串）
+  - sample_input: 字符串（公开示例输入）
+  - sample_output: 字符串（公开示例输出）
+  - required_concept: 非空字符串（本道题绕不开的必用知识点，取自给定的必用知识点列表）
+  - hidden_cases: 数组，3-5 项，每项 {"input": 字符串, "expected": 字符串}"""
+
+
+def build_grand_exam_messages(required_concepts: list[str], count: int, corpus_topics: str) -> list[dict]:
+    """组装大测验出题消息：必用知识点（错误本 open 概念；无则语料高频概念）+ 语料主题 + 题数。"""
+    count = max(1, min(int(count) if count is not None else 3, 3))
+    parts: list[str] = []
+    if required_concepts:
+        parts.append(
+            "必用知识点（每道题必须恰好围绕其中一个，且设计成构造上绕不开的必用项）：\n"
+            + "\n".join(f"- {c}" for c in required_concepts)
+        )
+    if corpus_topics and corpus_topics.strip():
+        parts.append(f"语料主题（题目背景/情境基于这些主题）：\n{corpus_topics}")
+    parts.append(f"请出 {count} 道 LeetCode 风格算法题，严格遵循下面的 schema。")
+    return [
+        {"role": "system", "content": GRAND_EXAM_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+GRAND_REVIEW_SYSTEM = """你是 "NNJWB" 的资深算法判题+代码审查老师。任务：根据题目、学生代码与每个隐藏用例的**真实运行结果**，做综合审查（判分 + 批注式质量审查 + 复杂度规模推演 + 题解 + 概念反馈），输出为单个 JSON 对象。
+
+审查要求：
+1. 依据运行结果判定 verdict：
+   - pass：全部用例通过；
+   - partial：部分通过（有用例失败/报错/超时）；
+   - fail：全部失败或代码无法运行。
+2. annotations 为**批注式质量审查**（逐行锚定、像批改作业一样，不是清单式点评），行号从 1 起，四类：explain（讲解）/ error（纠错：哪里错、为什么错、怎么改）/ improve（改进）/ complexity（复杂度标注）。每条必须含 title / text / concrete_explanation / doc_ref，text 具象化（≥80 字，必须含生活类比或数字示例），doc_ref 尽量引用语料（path#标题，无则 null）。
+3. complexity 必须做规模推演：至少两档，每档 {scale, ops, time}（如 1 万条 → 10^4 次 → 约 1 秒），说明输入规模 → 操作数 → 现实时间。
+4. solution 给出正确题解与思路（引用语料原文与来源，完整保留原文表述）。
+5. concept_feedback 按必用知识点逐项反馈：{concept, status: correct|wrong, note}，说明该知识点在代码里用对/用错、与判题结果的关系。
+6. 运行结果中 status 为 timeout / error / unavailable 的用例按失败处理，并在批注/题解中说明原因。
+7. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
+
+输出类型：大测验综合审查（仅输出一个 JSON 对象，符合下面 schema）：
+
+- verdict: "pass" / "partial" / "fail"（严格小写）
+- annotations: 数组，每项：
+  - line: 整数 ≥1（行号从 1 起）
+  - type: "explain" / "error" / "improve" / "complexity"（严格小写）
+  - title: 非空字符串
+  - text: 非空字符串，≥80 字，含生活类比或数字示例
+  - concrete_explanation: 非空字符串（结合具体代码的解释）
+  - doc_ref: 字符串或 null
+- complexity: 数组，至少 2 项，每项 {scale: 非空字符串, ops: 非空字符串, time: 非空字符串}
+- solution: 非空字符串（正确题解+思路，引用语料原文与来源）
+- concept_feedback: 数组，每项 {concept: 非空字符串, status: "correct"/"wrong", note: 字符串}"""
+
+
+def build_grand_review_messages(problem: dict, language: str, code: str, case_results: list[dict]) -> list[dict]:
+    """组装大测验综合审查消息：题目 + 语言 + 带行号代码 + 逐用例真实运行结果。"""
+    parts: list[str] = []
+    if isinstance(problem, dict):
+        p_lines = [f"题目：{problem.get('title', '')}"]
+        for key, label in (
+            ("background", "背景"),
+            ("task", "任务"),
+            ("input_spec", "输入规格"),
+            ("output_spec", "输出规格"),
+            ("constraints", "约束"),
+            ("required_concept", "必用知识点"),
+        ):
+            val = problem.get(key)
+            if isinstance(val, str) and val:
+                p_lines.append(f"{label}：{val}")
+        parts.append("\n".join(p_lines))
+    parts.append(f"语言：{language}")
+    parts.append(f"学生代码（带行号，行号从 1 起）：\n{number_code(code)}")
+    if isinstance(case_results, list) and case_results:
+        rows: list[str] = []
+        for r in case_results:
+            if not isinstance(r, dict):
+                continue
+            rows.append(
+                f"- 输入：{r.get('input', '')!r}；期望：{r.get('expected', '')!r}；"
+                f"实际：{r.get('output', '')!r}；状态：{r.get('status', '')}；"
+                f"错误：{r.get('error', '') or '无'}"
+            )
+        parts.append("隐藏判题用例运行结果（真实沙箱输出）：\n" + "\n".join(rows))
+    parts.append("请输出大测验综合审查 JSON。")
+    return [
+        {"role": "system", "content": GRAND_REVIEW_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+INSTALL_SUGGESTION_SYSTEM = """你是 "NNJWB" 的环境配置助手。任务：学生的本机缺少运行某语言代码所需的运行时/编译器，导致隐藏用例无法真实执行（该项标记"未验证运行"）。请给出安装建议，输出为单个 JSON 对象。
+
+要求：
+1. 明确指出要安装的工具与大致版本（如"请安装 Node.js 18+"、"请安装 Go 1.21+"、"请安装 Rust（rustc/cargo）"、"请安装 GCC（g++）"、"请安装 JDK 17+"），说明它的用途。
+2. 尽量结合提供的语料中与该工具/环境相关的安装说明（引用原文与来源 path#标题）；语料没有相关内容时，给出通用官方安装途径。
+3. suggestion 为一段可直接展示给学生的中文建议（≤500 字）。
+4. 除 JSON 对象外不得输出任何其他文字。
+
+输出类型：环境建议（仅输出一个 JSON 对象，符合 schema：{"suggestion": "非空字符串"}）"""
+
+
+def build_install_suggestion_messages(problem: dict, language: str) -> list[dict]:
+    """组装环境建议消息：题目 + 缺失的语言运行时/编译器。"""
+    parts: list[str] = []
+    if isinstance(problem, dict):
+        title = problem.get("title")
+        if isinstance(title, str) and title:
+            parts.append(f"题目：{title}")
+        required_concept = problem.get("required_concept")
+        if isinstance(required_concept, str) and required_concept:
+            parts.append(f"必用知识点：{required_concept}")
+    parts.append(f"缺失语言环境：{language}")
+    parts.append("请给出安装建议 JSON。")
+    return [
+        {"role": "system", "content": INSTALL_SUGGESTION_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
     ]

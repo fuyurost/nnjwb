@@ -26,8 +26,20 @@ def resolve_config(
     base_url: str | None = None,
     model: str | None = None,
 ) -> tuple[str | None, str, str]:
-    """配置优先级：CLI 参数 > NNJWB_* 环境变量 > OPENAI_* 环境变量 > 默认值。"""
-    key = api_key or os.environ.get("NNJWB_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    """配置优先级：CLI 参数 > NNJWB_* 环境变量 > OPENAI_* 环境变量 > 本机配置 > 默认值。
+
+    base_url / model 只取 CLI 参数与环境变量（本机配置不存这两项）。
+    本机配置（``~/.nnjwb/config.json``）只作为 API Key 的最后兜底。
+    """
+    key = (
+        api_key
+        or os.environ.get("NNJWB_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+    )
+    if not key:
+        from . import config  # 懒导入，避免模块级循环依赖
+
+        key = config.get_api_key() or None
     base = (
         base_url
         or os.environ.get("NNJWB_BASE_URL")
@@ -51,6 +63,41 @@ def _extract_content(resp: httpx.Response) -> str | None:
     if not choices:
         return None
     return (choices[0].get("message") or {}).get("content")
+
+
+def list_models(
+    base_url: str,
+    api_key: str,
+    transport: httpx.BaseTransport | None = None,
+    timeout: float = 15.0,
+) -> list[str]:
+    """拉取 OpenAI 兼容接口的模型列表（GET /models），返回排序后的模型 id。"""
+    if not api_key:
+        raise LLMError(MISSING_KEY_MESSAGE)
+    if base_url:
+        url = f"{base_url.rstrip('/')}/models"
+    else:
+        url = f"{DEFAULT_BASE_URL}/models"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    try:
+        with httpx.Client(timeout=timeout, transport=transport) as client:
+            resp = client.get(url, headers=headers)
+    except httpx.HTTPError:
+        raise LLMError("无法连接模型服务，请检查 Base URL 与网络") from None
+    if resp.status_code >= 400:
+        raise LLMError(f"模型接口返回 {resp.status_code}: {resp.text[:500]}")
+    try:
+        data = resp.json()
+    except ValueError:
+        raise LLMError("模型接口返回了无法解析的内容") from None
+    models = sorted(
+        str(item.get("id"))
+        for item in (data.get("data") or [])
+        if isinstance(item, dict) and item.get("id")
+    )
+    if not models:
+        raise LLMError("模型列表为空")
+    return models
 
 
 def chat(

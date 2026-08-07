@@ -5,16 +5,24 @@ import json
 import httpx
 import pytest
 
+from nnjwb import config
 from nnjwb.llm import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
     LLMError,
     MISSING_KEY_MESSAGE,
     chat,
+    list_models,
     resolve_config,
 )
 
 MSG = [{"role": "user", "content": "hi"}]
+
+
+@pytest.fixture(autouse=True)
+def _isolated_config_dir(tmp_path, monkeypatch):
+    """隔离本机配置，避免真实 ~/.nnjwb 影响解析结果。"""
+    monkeypatch.setenv("NNJWB_CONFIG_DIR", str(tmp_path / "nnjwb-cfg"))
 
 
 def _ok(content="ok"):
@@ -169,3 +177,91 @@ def test_resolve_config_precedence(monkeypatch):
     monkeypatch.setenv("NNJWB_MODEL", "nnjwb-model")
     assert resolve_config()[2] == "nnjwb-model"
     assert resolve_config(model="cli-model")[2] == "cli-model"
+
+
+def test_resolve_config_falls_back_to_local_config(monkeypatch):
+    for var in ("NNJWB_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    config.set_api_key("local-key")
+    # 无 CLI 参数、无环境变量 → 命中本机配置
+    assert resolve_config()[0] == "local-key"
+    # CLI 参数仍然最高优先
+    assert resolve_config(api_key="cli-key")[0] == "cli-key"
+
+
+def test_resolve_config_env_wins_over_local_config(monkeypatch):
+    config.set_api_key("local-key")
+    monkeypatch.setenv("NNJWB_API_KEY", "env-key")
+    assert resolve_config()[0] == "env-key"
+    monkeypatch.delenv("NNJWB_API_KEY")
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    assert resolve_config()[0] == "openai-key"
+
+
+def test_resolve_config_ignores_local_key_when_no_config(monkeypatch):
+    for var in ("NNJWB_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    config.set_api_key("")  # 空配置等价于未保存
+    assert resolve_config()[0] is None
+
+
+# ---------------------------------------------------------------- list_models
+
+
+def _models_ok():
+    return httpx.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"}],
+        },
+    )
+
+
+def test_list_models_success():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("Authorization")
+        return _models_ok()
+
+    out = list_models("http://x/v1", "k", transport=httpx.MockTransport(handler))
+    assert seen["url"] == "http://x/v1/models"
+    assert seen["auth"] == "Bearer k"
+    # 排序后的 id 列表
+    assert out == ["deepseek-chat", "deepseek-reasoner"]
+
+
+def test_list_models_unauthorized_raises():
+    transport = httpx.MockTransport(lambda request: httpx.Response(401, text="bad key"))
+    with pytest.raises(LLMError, match="401") as exc:
+        list_models("http://x/v1", "k", transport=transport)
+    assert "bad key" in str(exc.value)
+
+
+def test_list_models_empty_data_raises():
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"object": "list", "data": []})
+    )
+    with pytest.raises(LLMError, match="模型列表为空"):
+        list_models("http://x/v1", "k", transport=transport)
+
+
+def test_list_models_missing_key_raises():
+    with pytest.raises(LLMError, match="设置 NNJWB_API_KEY"):
+        list_models("http://x/v1", "")
+
+
+def test_list_models_network_error_raises():
+    def handler(request):
+        raise httpx.ConnectError("connection refused")
+
+    with pytest.raises(LLMError, match="无法连接模型服务"):
+        list_models("http://x/v1", "k", transport=httpx.MockTransport(handler))
+
+
+def test_list_models_non_json_body_raises():
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text="<html>"))
+    with pytest.raises(LLMError, match="无法解析"):
+        list_models("http://x/v1", "k", transport=transport)
