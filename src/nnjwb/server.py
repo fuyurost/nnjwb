@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import threading
+import urllib.parse
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,7 +15,12 @@ from pathlib import Path
 from typing import Callable
 
 from .corpus import Unit
-from .curriculum import generate_live_exercise, generate_live_variant, strip_fences
+from .curriculum import (
+    generate_live_exercise,
+    generate_live_variant,
+    strip_fences,
+    verify_quotes,
+)
 from .prompts import (
     EXERCISE_SCHEMA,
     build_ask_messages,
@@ -60,10 +66,10 @@ def create_server(host: str, port: int, out_dir: Path, ctx: ServerContext) -> Th
     return server
 
 
-def retrieve_context(question: str, units, k: int = 3, max_chars: int = 1500) -> str:
-    """关键词检索：ASCII 词元 + CJK 相邻二元组，按命中数取前 k 个单元。
+def _query_terms(question: str) -> list[str]:
+    """把问题拆成检索词：ASCII 词元 + CJK 相邻二元组，去重保序。
 
-    返回 markdown 块列表；无命中时返回固定提示语。
+    同一术语重复出现不应放大分数，故去重。
     """
     q = question.lower()
     terms = _WORD_RE.findall(q)
@@ -72,23 +78,66 @@ def retrieve_context(question: str, units, k: int = 3, max_chars: int = 1500) ->
         for i in range(len(q) - 1)
         if _CJK_RE.fullmatch(q[i]) and _CJK_RE.fullmatch(q[i + 1])
     ]
-    # 去重（同一术语重复出现不应放大分数）。
     seen: set[str] = set()
-    terms = [t for t in terms if not (t in seen or seen.add(t))]
-    scored: list[tuple[int, Unit]] = []
+    return [t for t in terms if not (t in seen or seen.add(t))]
+
+
+def score_units(question: str, units) -> list[tuple[Unit, int]]:
+    """关键词打分：ASCII 词元 + CJK 相邻二元组，按命中数降序（同分按 path 升序）。
+
+    返回 [(unit, score), ...]，只含命中（score > 0）的单元。
+    """
+    terms = _query_terms(question)
+    scored: list[tuple[Unit, int]] = []
     for unit in units:
         body = unit.markdown.lower()
         score = sum(body.count(term) for term in terms)
         if score > 0:
-            scored.append((score, unit))
+            scored.append((unit, score))
+    scored.sort(key=lambda item: (-item[1], item[0].path))
+    return scored
+
+
+def retrieve_context(question: str, units, k: int = 3, max_chars: int = 1500) -> str:
+    """关键词检索：按命中数取前 k 个单元，渲染成 markdown 上下文块。
+
+    无命中时返回固定提示语。
+    """
+    scored = score_units(question, units)
     if not scored:
         return "（语料中未找到相关单元）"
-    scored.sort(key=lambda item: (-item[0], item[1].path))
     blocks = [
         f"### 单元 path={unit.path} title={unit.title}\n{unit.markdown[:max_chars]}"
-        for _score, unit in scored[:k]
+        for unit, _score in scored[:k]
     ]
     return "\n\n".join(blocks)
+
+
+_SNIPPET_CHARS = 200
+_SNIPPET_LEAD = 40
+
+
+def _unit_snippet(unit: Unit, terms: list[str], limit: int = _SNIPPET_CHARS) -> str:
+    """围绕首个命中词取片段（约 limit 字符）；无命中时取正文开头。
+
+    前后被截断处加省略号，保证片段包含检索命中上下文。
+    """
+    body = unit.markdown
+    low = body.lower()
+    pos = -1
+    for term in terms:
+        p = low.find(term)
+        if p >= 0 and (pos < 0 or p < pos):
+            pos = p
+    if pos < 0:
+        pos = 0
+    start = max(0, pos - _SNIPPET_LEAD)
+    snippet = body[start : start + limit]
+    if start > 0:
+        snippet = "…" + snippet
+    if start + limit < len(body):
+        snippet = snippet + "…"
+    return snippet
 
 
 def sanitize_history(history) -> list[dict]:
@@ -814,6 +863,10 @@ class _Handler(BaseHTTPRequestHandler):
                 )
             elif self.path == "/api/errors":
                 self._handle_errors_get()
+            elif self.path.startswith("/api/units"):
+                self._handle_units_get()
+            elif self.path.startswith("/api/unit"):
+                self._handle_unit_get()
             else:
                 self._send_error(404, "未找到该资源")
         except Exception:
@@ -1083,6 +1136,69 @@ class _Handler(BaseHTTPRequestHandler):
         open_count = sum(1 for e in entries if e.get("status") == "open")
         self._send_json(200, {"entries": entries, "open": open_count, "total": len(entries)})
 
+    def _unit_summary(self, unit: Unit, terms: list[str]) -> dict:
+        """单元列表条目：元数据 + 命中片段（不含全文，控制列表体积）。"""
+        return {
+            "path": unit.path,
+            "title": unit.title,
+            "heading_path": unit.heading_path,
+            "url": unit.url,
+            "snippet": _unit_snippet(unit, terms),
+        }
+
+    def _handle_units_get(self):
+        """GET /api/units?q=&page=&per_page=：全文检索 + 分页。
+
+        无 q 时按 path 排序返回第一页；有 q 时按关键词命中数排序。
+        page 至少 1，per_page 收敛到 [1, 100]。
+        """
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        q = (params.get("q") or [""])[0].strip()
+        try:
+            page = max(1, int((params.get("page") or ["1"])[0]))
+        except ValueError:
+            page = 1
+        try:
+            per_page = min(100, max(1, int((params.get("per_page") or ["20"])[0])))
+        except ValueError:
+            per_page = 20
+        units = self.server.ctx.units
+        if q:
+            scored = score_units(q, units)
+            terms = _query_terms(q)
+            items = [self._unit_summary(unit, terms) for unit, _score in scored]
+        else:
+            ordered = sorted(units, key=lambda u: u.path)
+            items = [self._unit_summary(unit, []) for unit in ordered]
+        total = len(items)
+        page_items = items[(page - 1) * per_page : page * per_page]
+        self._send_json(
+            200,
+            {"total": total, "page": page, "per_page": per_page, "units": page_items},
+        )
+
+    def _handle_unit_get(self):
+        """GET /api/unit?path=<urlencoded>：返回单个单元全文；未知 path → 404。"""
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        path = (params.get("path") or [""])[0]
+        if not path:
+            self._send_error(400, "path: 必须是非空字符串")
+            return
+        for unit in self.server.ctx.units:
+            if unit.path == path:
+                self._send_json(
+                    200,
+                    {
+                        "path": unit.path,
+                        "title": unit.title,
+                        "url": unit.url,
+                        "heading_path": unit.heading_path,
+                        "markdown": unit.markdown,
+                    },
+                )
+                return
+        self._send_error(404, "未找到该单元")
+
     def _handle_errors_post(self):
         data = self._parse_object()
         if data is None:
@@ -1186,7 +1302,14 @@ class _Handler(BaseHTTPRequestHandler):
         if not ok:
             self._send_error(500, "代码审查结果解析失败，请重试")
             return
-        self._send_json(200, {"review": review})
+        # 原文引用真实性校验：doc_ref 必须能解析到语料单元；无法解析的批注就地移除。
+        dropped_doc_refs = verify_quotes(review["annotations"], self.server.ctx.units)
+        if dropped_doc_refs:
+            print(
+                f"代码审查：丢弃 {dropped_doc_refs} 条无法解析 doc_ref 的批注",
+                file=sys.stderr,
+            )
+        self._send_json(200, {"review": review, "dropped_doc_refs": dropped_doc_refs})
 
     # ---- 4.6 大测验 ----
 

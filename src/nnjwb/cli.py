@@ -2,22 +2,30 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 import typer
 
 from . import __version__
-from .corpus import CorpusError, load_corpus
+from .corpus import SUPPORTED_FORMATS, CorpusError, load_corpus
 from .curriculum import (
     CurriculumError,
     build_excerpts,
+    estimate_coverage_tokens,
     generate_curriculum,
+    generate_curriculum_coverage,
     resolve_lesson_refs,
     validate_curriculum,
 )
+
+# 费用预估单价（元/百万 token；DeepSeek 官方公开价近似值，其他模型请按各自价格换算）。
+DEEPSEEK_INPUT_YUAN_PER_MTOKEN = 2.0
+DEEPSEEK_OUTPUT_YUAN_PER_MTOKEN = 8.0
 from .llm import LLMError, chat, resolve_config
 from .prompts import build_messages
 from .review import review_curriculum
@@ -88,6 +96,16 @@ def build(
     from_curriculum: Path | None = typer.Option(None, "--from-curriculum", help="直接用已有 curriculum JSON，跳过 LLM"),
     prompt_file: Path | None = typer.Option(None, "--prompt-file", help="用文件内容替换 system prompt"),
     dump_prompt: bool = typer.Option(False, "--dump-prompt", is_flag=True, help="只打印组装好的 prompt，不调用 LLM"),
+    coverage: bool = typer.Option(
+        False, "--coverage", help="全覆盖分批生成（大语料推荐；语料按预算分批，课程覆盖全部单元）"
+    ),
+    yes: bool = typer.Option(False, "--yes", help="跳过费用确认（仅 --coverage 时生效）"),
+    no_cache: bool = typer.Option(False, "--no-cache", help="禁用语料哈希缓存，强制重新调用 LLM"),
+    embed_corpus: bool = typer.Option(
+        False,
+        "--embed-corpus",
+        help="把语料全文嵌入生成的 HTML（可离线浏览语料库；大语料会增大文件）",
+    ),
     quiet: bool = typer.Option(False, "--quiet", is_flag=True, help="不打印摘要"),
 ) -> None:
     """从语料生成交互式教学 HTML。"""
@@ -107,6 +125,20 @@ def build(
             messages = build_messages(stats, excerpts, final_title, opts)
             typer.echo(json.dumps(messages, ensure_ascii=False, indent=2))
             return
+        cache_key = None
+        if from_curriculum is None and not no_cache:
+            cache_key = _cache_key_for(corpus, opts, coverage)
+        reuse = cache_key is not None and _cache_hit(out, cache_key)
+        if coverage and not reuse and from_curriculum is None:
+            est_in, est_out = estimate_coverage_tokens(units, opts)
+            cost_in = est_in * DEEPSEEK_INPUT_YUAN_PER_MTOKEN / 1_000_000
+            cost_out = est_out * DEEPSEEK_OUTPUT_YUAN_PER_MTOKEN / 1_000_000
+            typer.echo(
+                f"预计输入约 {est_in:,} token、输出约 {est_out:,} token"
+                f"（DeepSeek 约 ¥{cost_in:.2f}+¥{cost_out:.2f}；其他模型按各自价格）"
+            )
+            if not yes and not typer.confirm("继续生成？", default=True):
+                raise typer.Exit(0)
         key, base, model_name = resolve_config(
             api_key=api_key, base_url=base_url, model=model
         )
@@ -117,6 +149,9 @@ def build(
             from_curriculum,
             out,
             quiet=quiet,
+            coverage=coverage,
+            cache_key=cache_key,
+            embed_corpus=embed_corpus,
         )
         _register_zone(out, title, str(corpus))
         if not quiet:
@@ -156,6 +191,17 @@ def _register_zone(out: Path, title: str | None, corpus: str) -> None:
         typer.echo(f"学习区注册失败: {exc}", err=True)
 
 
+def _unit_embed(unit) -> dict:
+    """单元 → 嵌入 curriculum["units"] 的字典（只保留前端展示字段，去掉 site/seq/tokens）。"""
+    return {
+        "path": unit.path,
+        "title": unit.title,
+        "url": unit.url,
+        "heading_path": unit.heading_path,
+        "markdown": unit.markdown,
+    }
+
+
 def generate_and_render(
     units,
     opts: dict,
@@ -163,18 +209,42 @@ def generate_and_render(
     from_curriculum: Path | None,
     out: Path,
     quiet: bool = False,
+    coverage: bool = False,
+    cache_key: str | None = None,
+    embed_corpus: bool = False,
 ) -> tuple[dict, int]:
     """build / serve / 向导共享的生成+渲染路径。
 
     --from-curriculum 或 LLM 生成课程 → 渲染 HTML → 打印摘要（quiet 时跳过）。
+    cache_key 非空且缓存命中（语料未变化）时直接复用已有 curriculum.json，
+    不调用 LLM（0 token）；生成成功后按需写入缓存元数据。
+    embed_corpus 为真时把全部单元全文写入 curriculum["units"]（供静态 HTML 离线浏览语料库）。
     返回 (curriculum, 丢弃的 corpus_refs 数)。
     """
-    if from_curriculum is not None:
+    coverage_stats: dict | None = None
+    reused = False
+    if cache_key is not None and _cache_hit(out, cache_key):
+        curriculum = _load_existing_curriculum(out / "curriculum.json", units, opts)
+        dropped_total = 0
+        reused = True
+    elif from_curriculum is not None:
         curriculum = _load_existing_curriculum(from_curriculum, units, opts)
         dropped_total = 0
+    elif coverage:
+        curriculum, dropped_total, coverage_stats = generate_curriculum_coverage(units, opts, chat_fn)
     else:
         curriculum, dropped_total = generate_curriculum(units, opts, chat_fn)
+    if embed_corpus:
+        embedded = [_unit_embed(u) for u in units]
+        curriculum["units"] = embedded
+        if not quiet:
+            size_mb = len(json.dumps(embedded, ensure_ascii=False).encode("utf-8")) / 1024 / 1024
+            typer.echo(f"已嵌入语料 {len(embedded)} 单元（约 {size_mb:.1f} MB）")
+    if not reused and cache_key is not None:
+        _write_cache(out, cache_key)
     render(curriculum, out)
+    if reused:
+        typer.echo("语料未变化，复用已有课程（0 token）")
     if not quiet:
         n_exercises = sum(
             1
@@ -186,7 +256,73 @@ def generate_and_render(
         typer.echo(f"课程数: {len(curriculum['lessons'])}")
         typer.echo(f"练习数: {n_exercises}")
         typer.echo(f"丢弃的 corpus_refs: {dropped_total}")
+        if coverage_stats is not None:
+            typer.echo(
+                f"分批: {coverage_stats['batches']} 批 · 覆盖单元 "
+                f"{coverage_stats['units_covered']}/{len(units)}"
+            )
+            if coverage_stats.get("invalid_annotations", 0) > 0:
+                typer.echo(f"丢弃的无效原文引用: {coverage_stats['invalid_annotations']}")
     return curriculum, dropped_total
+
+
+def _corpus_file_path(corpus_arg: str | Path) -> Path:
+    """解析语料实际文件路径（目录时按 SUPPORTED_FORMATS 选文件），用于哈希。"""
+    path = Path(corpus_arg)
+    if path.is_dir():
+        by_name = {p.name.lower(): p for p in path.iterdir() if p.is_file()}
+        for fname in SUPPORTED_FORMATS:
+            if fname in by_name:
+                return by_name[fname]
+    return path
+
+
+def _cache_key_for(corpus_arg: str | Path, opts: dict, coverage: bool) -> str | None:
+    """语料文件内容 sha256 + 生成选项哈希 → 缓存键；读不到语料时返回 None（不启用缓存）。"""
+    try:
+        corpus_bytes = _corpus_file_path(corpus_arg).read_bytes()
+    except OSError:
+        return None
+    corpus_hash = hashlib.sha256(corpus_bytes).hexdigest()
+    options_hash = hashlib.sha256(
+        json.dumps(
+            {
+                "title": opts.get("title"),
+                "max_context_tokens": opts.get("max_context_tokens"),
+                "lessons_max": opts.get("lessons_max"),
+                "exercises_per_lesson": opts.get("exercises_per_lesson"),
+                "prompt_file": str(opts["prompt_file"]) if opts.get("prompt_file") else None,
+                "coverage": coverage,
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    return f"{corpus_hash}:{options_hash}"
+
+
+def _cache_hit(out: Path, key: str) -> bool:
+    """out 下已有 curriculum.json 且缓存键匹配 → 可直接复用（0 token）。"""
+    cache_file = out / ".nnjwb-cache.json"
+    if not (out / "curriculum.json").exists() or not cache_file.exists():
+        return False
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return data.get("key") == key
+
+
+def _write_cache(out: Path, key: str) -> None:
+    """生成成功后写入缓存元数据（失败只提示，不阻断主流程）。"""
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        payload = {"key": key, "generated_at": datetime.now().isoformat(timespec="seconds")}
+        (out / ".nnjwb-cache.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except OSError as exc:
+        typer.echo(f"缓存写入失败: {exc}", err=True)
 
 
 def _resolve_curriculum(
