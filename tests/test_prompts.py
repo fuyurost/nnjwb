@@ -1,0 +1,121 @@
+"""prompts.py：build_messages 组装、占位符替换、prompt_file 覆盖、实时服务 prompt。"""
+
+import re
+
+from nnjwb.prompts import (
+    CHECK_SYSTEM,
+    EXERCISE_SYSTEM,
+    TUTOR_SYSTEM,
+    build_ask_messages,
+    build_check_messages,
+    build_exercise_messages,
+    build_messages,
+)
+
+STATS = {"site": "示例Python站", "n": 4, "total_tokens": 140, "langs": "python"}
+EXCERPTS = '### unit 0 path="basics" title="变量与赋值" heading_path=["变量与赋值"]\n# 变量与赋值'
+TITLE = "Python 快速上手"
+OPTS = {"lessons_max": 30, "exercises_per_lesson": 4}
+
+_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+
+
+def test_build_messages_returns_two_messages():
+    msgs = build_messages(STATS, EXCERPTS, TITLE, OPTS)
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    assert all(m["content"] for m in msgs)
+
+
+def test_user_content_contains_keywords():
+    user = build_messages(STATS, EXCERPTS, TITLE, OPTS)[1]["content"]
+    assert "语料站点" in user
+    assert "输出 schema" in user
+    assert "参考范例" in user
+    assert "单元数：4" in user
+    assert "总规模约 140 token" in user
+    assert "代码语言：python" in user
+
+
+def test_no_leftover_placeholders():
+    system, user = build_messages(STATS, EXCERPTS, TITLE, OPTS)
+    assert _PLACEHOLDER.search(system["content"]) is None
+    assert _PLACEHOLDER.search(user["content"]) is None
+
+
+def test_prompt_file_replaces_system_wholesale(tmp_path):
+    custom = "自定义 system 内容，没有任何占位符"
+    f = tmp_path / "prompt.txt"
+    f.write_text(custom, encoding="utf-8")
+    msgs = build_messages(STATS, EXCERPTS, TITLE, {**OPTS, "prompt_file": str(f)})
+    assert msgs[0]["content"] == custom
+    assert "语料站点" in msgs[1]["content"]
+
+
+def test_opts_defaults():
+    msgs = build_messages(STATS, EXCERPTS, TITLE, {})
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    assert "最多 30 课" in msgs[0]["content"]
+    assert "倾向 4 个" in msgs[1]["content"]
+
+
+# ---------------------------------------------------------------- 实时服务 prompt
+
+
+def test_live_system_prompt_markers():
+    assert "输出类型：答疑（直接输出回答文本，不要任何 JSON）" in TUTOR_SYSTEM
+    assert "输出类型：单题练习（仅输出一个 JSON 对象，符合下面 schema）" in EXERCISE_SYSTEM
+    assert "输出类型：批改（仅输出一个 JSON 对象，符合下面 schema）" in CHECK_SYSTEM
+
+
+def test_exercise_system_difficulty_placeholder():
+    assert "出一道 easy 难度的练习" in EXERCISE_SYSTEM.format(difficulty="easy")
+    assert "出一道 hard 难度的练习" in EXERCISE_SYSTEM.format(difficulty="hard")
+
+
+def test_ask_messages_history_rendered():
+    history = [
+        {"role": "user", "content": "什么是变量？"},
+        {"role": "assistant", "content": "变量是名字。"},
+    ]
+    msgs = build_ask_messages("语料内容", "变量与赋值", history, "那函数呢？")
+    assert msgs[0]["role"] == "system"
+    assert msgs[0]["content"] == TUTOR_SYSTEM
+    user = msgs[1]["content"]
+    assert "当前课程：变量与赋值" in user
+    assert "学生: 什么是变量？" in user
+    assert "助教: 变量是名字。" in user
+    assert "学生提问：那函数呢？" in user
+
+
+def test_exercise_messages_assembled():
+    msgs = build_exercise_messages("课程文本", "medium", "函数", "schema文本")
+    assert msgs[0]["role"] == "system"
+    assert "出一道 medium 难度的练习" in msgs[0]["content"]
+    user = msgs[1]["content"]
+    assert "知识点/主题：函数" in user
+    assert "课程文本" in user
+    assert "schema文本" in user
+
+
+def test_exercise_messages_without_topic():
+    msgs = build_exercise_messages("课程文本", "easy", None, "schema文本")
+    user = msgs[1]["content"]
+    assert "知识点/主题" not in user
+    assert "课程文本" in user
+
+
+def test_check_messages_assembled():
+    msgs = build_check_messages("题目内容", "参考内容", "学生内容", "mcq")
+    assert msgs[0]["role"] == "system"
+    user = msgs[1]["content"]
+    assert "题目：题目内容" in user
+    assert "参考答案：参考内容" in user
+    assert "学生答案：学生内容" in user
+    assert "题型：mcq" in user
+
+
+def test_check_messages_without_reference():
+    msgs = build_check_messages("题目内容", "", "学生内容", "")
+    user = msgs[1]["content"]
+    assert "参考答案" not in user
+    assert "题型" not in user

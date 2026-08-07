@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nnjwb"
+version = "0.1.0"
+requires-python = ">=3.10"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+dependencies = [
+    "typer>=0.9",
+    "httpx>=0.25",
+    "questionary>=1.10.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+nnjwb = "nnjwb.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["nnjwb"]
+
+[tool.setuptools.package-data]
+nnjwb = ["template.html", "vendor/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
