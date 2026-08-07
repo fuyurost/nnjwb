@@ -1,0 +1,224 @@
+NNJWB 第三方库许可声明（THIRD-PARTY LICENSES）
+================================================
+
+本项目的生成工具将以下第三方库以直接复制（vendored）方式存放于
+src/nnjwb/vendor/ 目录，并在构建时把其内容内联（inline）进生成的
+单文件 HTML（out/index.html）中。构建产物运行时不再访问网络。
+以下为各库的完整许可信息与版权声明。
+
+------------------------------------------------------------
+1. marked
+------------------------------------------------------------
+- 名称: marked
+- 版本: 12.0.2
+- 来源 URL: https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js
+- 许可证: MIT License
+- 版权声明:
+    Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/marked)
+    Copyright (c) 2011-2018, Christopher Jeffrey
+- 存放文件: src/nnjwb/vendor/marked.min.js（保留原文件头版权横幅，未改动内容）
+- 说明: 该文件为从上述来源下载的直接复制品，构建时内联进生成的
+  HTML 中（置于 <script> 标签内）。文件头横幅原文：
+  "marked v12.0.2 - a markdown parser / Copyright (c) 2011-2024,
+  Christopher Jeffrey. (MIT Licensed) / https://github.com/markedjs/marked"
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+------------------------------------------------------------
+2. highlight.js（主程序）
+------------------------------------------------------------
+- 名称: highlight.js
+- 版本: 11.9.0
+- 来源 URL:
+    https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js
+- 许可证: BSD 3-Clause License
+- 版权声明:
+    Copyright (c) 2006, Ivan Sagalaev (https://github.com/highlightjs/highlight.js)
+- 存放文件: src/nnjwb/vendor/highlight.min.js（保留原文件头版权横幅，未改动内容）
+- 说明: 该文件为浏览器构建版（含常用语言包），从上述来源直接复制，
+  构建时内联进生成的 HTML 中（置于 <script> 标签内）。文件头横幅原文：
+  "Highlight.js v11.9.0 (git: f47103d4f1) / (c) 2006-2023 undefined and
+  other contributors / License: BSD-3-Clause"
+
+BSD 3-Clause License
+
+Copyright (c) 2006, Ivan Sagalaev (https://github.com/highlightjs/highlight.js)
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------
+3. highlight.js（github-dark 主题样式）
+------------------------------------------------------------
+- 名称: highlight.js - github-dark 主题样式
+- 版本: 11.9.0
+- 来源 URL:
+    https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css
+- 许可证: BSD 3-Clause License
+- 版权声明:
+    Copyright (c) 2006, Ivan Sagalaev (https://github.com/highlightjs/highlight.js)
+- 存放文件: src/nnjwb/vendor/github-dark.min.css
+- 说明: 该文件为从上述来源直接复制的样式表；原文件未携带许可横幅，
+  已在其头部前置包含完整 BSD-3-Clause 文本与版权声明的注释块（见文件头）。
+  构建时内联进生成的 HTML 中（置于 <style> 标签内）。
+
+BSD 3-Clause License
+
+Copyright (c) 2006, Ivan Sagalaev (https://github.com/highlightjs/highlight.js)
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------
+4. questionary
+------------------------------------------------------------
+- 名称: questionary
+- 版本: 2.1.1
+- 来源 URL: https://pypi.org/project/questionary/2.1.1/
+- 许可证: MIT License
+- 版权声明:
+    Copyright 2020 Tom Bocklisch and contributors
+- 存放文件: 无（运行时依赖，通过 pip 安装，非本项目文件）
+- 说明: 交互式向导（src/nnjwb/wizard.py）的问答库，属于运行时依赖，
+  通过 pip 安装（pyproject.toml 的 dependencies: questionary>=1.10.0），
+  未 vendored。许可信息以项目仓库 LICENSE 文件为准（PyPI 分类器同为 MIT）。
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+------------------------------------------------------------
+5. prompt_toolkit
+------------------------------------------------------------
+- 名称: prompt_toolkit
+- 版本: 3.0.53
+- 来源 URL: https://pypi.org/project/prompt_toolkit/3.0.53/
+- 许可证: BSD 3-Clause License
+- 版权声明:
+    Copyright (c) 2014, Jonathan Slenders
+- 存放文件: 无（运行时依赖，通过 pip 安装，非本项目文件）
+- 说明: questionary 的底层交互组件，属于运行时依赖，通过 pip 安装
+  （随 questionary 自动装入），未 vendored。许可信息以项目仓库
+  LICENSE 文件为准。
+
+BSD 3-Clause License
+
+Copyright (c) 2014, Jonathan Slenders
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------
+参考与致谢（Acknowledgments）
+------------------------------------------------------------
+- 语料格式（corpus.json / corpus.jsonl）兼容 oh-my-wikibro
+  (https://github.com/fuyurost/oh-my-wikibro，AGPL-3.0) 的输出格式；
+  本项目仅读取该文件格式，未复制其代码，不构成衍生作品。
+  此致谢仅为格式兼容性的说明与致意。
+- UI 设计理念参考 Oh My Pi (https://github.com/oh-my-pi) 的主题规范
+  （语义色 token 体系与 markdown 样式约定）；仅借鉴设计理念，
+  代码为原创实现，不构成衍生作品。此致谢仅为设计启发的致意。
+- UI 视觉采用 Material Design 3 设计规范（https://m3.material.io，Apache-2.0）自绘实现；仅借鉴设计规范，代码为原创实现，不构成衍生作品。此致谢仅为设计启发的致意。

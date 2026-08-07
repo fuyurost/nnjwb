@@ -1,0 +1,1 @@
+{"site":"xss测试","url":"https://example.org","path":"evil","title":"恶意页","seq":0,"heading_path":["恶意页"],"tokens":10,"text":"# 恶意页\n\n正常段落。<script>window.__xss=1</script>\n\n<img src=x onerror=\"window.__xss=1\">\n\n[危险链接](javascript:alert(1))\n\n[正常链接](https://example.org/ok)\n"}

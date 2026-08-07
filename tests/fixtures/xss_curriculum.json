@@ -1,0 +1,33 @@
+{
+  "title": "XSS 测试",
+  "subtitle": "恶意内容安全验证",
+  "tech": "HTML",
+  "lessons": [
+    {
+      "id": "evil-lesson",
+      "title": "恶意页安全",
+      "summary": "验证恶意 HTML 的清洗。",
+      "corpus_refs": ["evil"],
+      "steps": [
+        {"kind": "teach", "markdown": "本节课验证恶意 HTML 的清洗。"},
+        {"kind": "teach", "markdown": "脚本标签与事件属性会被移除。"},
+        {"kind": "exercise", "type": "mcq", "question": "脚本标签会被如何处理？", "options": ["移除", "保留", "执行", "转义为文本"], "answer_index": 0, "explanation": "不允许的标签会被整体移除。"},
+        {"kind": "exercise", "type": "fill_blank", "question": "补全：危险链接会被移除 href 并标记为 ___", "answer": "bad-link", "explanation": "非 http(s) 链接会失去 href 并加上 bad-link 类。"},
+        {"kind": "exercise", "type": "code", "question": "写一行安全链接 HTML。", "starter_code": "<a ", "solution": "<a href=\"https://example.org/ok\">正常</a>", "explanation": "http(s) 链接保留 href。"}
+      ]
+    },
+    {
+      "id": "safe-lesson",
+      "title": "正常页",
+      "summary": "对照组课程。",
+      "corpus_refs": [],
+      "steps": [
+        {"kind": "teach", "markdown": "正常内容。"},
+        {"kind": "teach", "markdown": "更多正常内容。"},
+        {"kind": "exercise", "type": "mcq", "question": "1+1=？", "options": ["2", "3", "4", "5"], "answer_index": 0, "explanation": "1+1=2。"},
+        {"kind": "exercise", "type": "fill_blank", "question": "2+2=___", "answer": "4", "explanation": "2+2=4。"},
+        {"kind": "exercise", "type": "code", "question": "写 x=1。", "starter_code": "", "solution": "x = 1", "explanation": "赋值。"}
+      ]
+    }
+  ]
+}

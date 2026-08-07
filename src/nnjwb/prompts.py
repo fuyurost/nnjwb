@@ -1,0 +1,246 @@
+"""Prompt engineering 核心：system / user 模板、few-shot 范例、schema 说明。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+SYSTEM_PROMPT = """你是 "NNJWB" 教学引擎的教学设计专家。任务：根据用户提供的真实技术文档语料（corpus），设计一份"步骤式 + 实践练习"的交互式教学大纲，输出为严格 JSON。
+
+教学理念：
+1. 循序渐进。每课 4-12 步，先概念后代码，一步只讲透一个点；teach 步用短小 markdown，配必要代码示例。
+2. 实践导向。每课 3-6 个练习；练习必须能由本课内容 + 语料独立作答，禁止依赖语料之外的假设；你可用自己的知识补充讲解，但练习的正确答案必须能在本课步骤中找到依据。
+3. 练习类型按语料实际情况灵活选择：
+   - 代码密集语料（如 Python）：优先 fill_blank（代码挖空，question 中用 ___ 标记缺口）、mcq（输出预测/行为判断）、code（让学习者写或补一小段代码，自评对照）；
+   - CLI/工具类文档：命令与参数回忆、输出解释；
+   - 概念性文档：概念选择、术语填空、流程判断。
+4. 语料庞大时，选择一条最适合入门学习的核心路径（最多 {lessons_max} 课），不要试图覆盖全部页面；每课只依赖少量语料单元。
+5. 语言：教学正文与语料语言一致（中文语料用中文教学，英文语料用英文教学）；课程 title 用 {title}。
+6. 质量红线：
+   - 不得虚构语料中不存在的 API、参数、行为；涉及具体内容时在 corpus_refs 里引用对应单元；
+   - 禁止套话开场（如"在本教程中，我们将学习..."），直接进入内容；
+   - explanation 必须讲清"为什么"，不能只写"这是正确答案"；
+   - 代码示例必须短小、可读、片段自洽；
+   - fill_blank 的 question 必须恰好包含一个 ___，且答案唯一合理；
+   - 同一课的练习难度递增，最后一步应是本课最有价值的练习（code 或综合 mcq）。
+
+输出：仅输出一个 JSON 对象。不要 markdown 代码围栏，不要注释，不要任何 JSON 之外的文字。"""
+
+USER_TEMPLATE = """语料站点：{site}
+课程标题：{title}
+单元数：{n}，总规模约 {total_tokens} token，代码语言：{langs}
+
+以下是语料摘要（按文档顺序排列，每单元已按预算截断；heading_path 是该单元在文档中的标题层级）：
+
+{excerpts}
+
+============================================================
+输出 schema（严格遵循；缺字段或类型错误会使整次生成作废）：
+
+{schema_text}
+
+约束：
+- 课程数：2-{lessons_max}（语料内容少时取小值，不要硬凑）
+- 每课练习数：{exercises_min}-{exercises_max} 个，倾向 {exercises_per_lesson} 个
+- 每课 teach 步至少 2 个
+- 每课 corpus_refs 最多 5 个，格式 "path" 或 "path#标题"，必须是摘要中出现过的单元
+- exercise.type 只能是 "mcq" / "fill_blank" / "code"（严格小写）
+- 所有字符串字段不得包含换行转义符以外的控制字符
+
+参考范例（仅示范字段格式与风格，内容不得照抄）：
+{example}"""
+
+FEW_SHOT_EXAMPLE = r"""{
+  "title": "变量与赋值",
+  "summary": "认识变量：名字指向对象，赋值改变指向。",
+  "corpus_refs": ["basics/variables"],
+  "steps": [
+    {"kind": "teach", "markdown": "变量是给对象起的名字。`=` 把右边的对象绑定到左边的名字上：\n\n```python\ncount = 3\nprint(count)  # 3\n```\n\n变量本身没有类型限制，重新赋值可以指向任何对象。"},
+    {"kind": "teach", "markdown": "多个变量可以指向同一个对象：\n\n```python\na = [1, 2]\nb = a\nb.append(3)\nprint(a)  # [1, 2, 3]\n```\n\n列表可变，通过 b 修改会同时反映在 a 上。"},
+    {"kind": "exercise", "type": "mcq", "question": "执行 `x = 1; y = x; x = 2` 之后，`y` 的值是？", "options": ["1", "2", "报错", "无法确定"], "answer_index": 0, "explanation": "`y = x` 把当时 x 指向的对象 1 绑定给 y；之后 x 重新绑定到 2，不影响 y。"},
+    {"kind": "exercise", "type": "fill_blank", "question": "下面的代码输出 ___\n\n```python\nmsg = \"你好\"\nprint(msg)\n```", "answer": "你好", "explanation": "print 输出字符串本身，不带引号。"},
+    {"kind": "exercise", "type": "code", "question": "写一行代码，把整数 42 赋给变量 age。", "starter_code": "# 在这里写\n", "solution": "age = 42", "explanation": "`=` 右侧的 42 绑定到名字 age。"}
+  ]
+}"""
+
+SCHEMA_TEXT = """输出必须是一个 JSON 对象，字段如下（严格遵循，缺字段或类型错误会使整次生成作废）：
+
+根对象：
+- title: 字符串，长度 2-20
+- subtitle: 字符串，长度 ≤80（可选）
+- tech: 非空字符串
+- lessons: 数组，至少 2 课（上限见"约束"）
+
+每个 lesson：
+- id: 非空字符串，全课程唯一
+- title: 非空字符串
+- summary: 字符串，长度 ≤200
+- corpus_refs: 字符串数组，每项长度 ≤200，最多 5 项（可选），格式 "path" 或 "path#标题"
+- steps: 数组，长度 4-12，其中 kind="teach" 的至少 2 个
+
+每个 step 必须有 kind 字段：
+- kind="teach"：格式 {"kind": "teach", "markdown": "非空字符串，长度 ≤4000"}
+- kind="exercise"：还需 type / question / explanation：
+  - type: "mcq" / "fill_blank" / "code"（严格小写）
+  - question: 非空字符串，长度 ≤500
+  - explanation: 字符串，长度 ≤400
+  每课 exercise 步数量须为 3-6
+
+type="mcq"：
+- options: 字符串数组，恰好 4 项
+- answer_index: 整数，取值 0-3
+
+type="fill_blank"：
+- question 必须恰好包含一个 "___"
+- answer: 非空字符串，长度 ≤100
+- accepted: 字符串数组，最多 5 项（可选）
+
+type="code"：
+- starter_code: 字符串（可为空）
+- solution: 非空字符串"""
+
+
+TUTOR_SYSTEM = """你是 "NNJWB" 的 AI 助教。任务：回答学生关于课程内容的提问。
+
+要求：
+1. 优先基于提供的语料（相关课程内容）回答；语料不足时明说"语料中未找到相关内容"，再用通用知识补充。
+2. 回答简明、条理清晰，必要时给出短代码示例。
+3. 不得虚构语料中不存在的 API、参数或行为。
+4. 问题表述不清时，可向学生反问澄清。
+5. 使用中文回答。
+
+输出类型：答疑（直接输出回答文本，不要任何 JSON）"""
+
+EXERCISE_SCHEMA = """单题练习输出 schema：
+- type: "mcq" / "fill_blank" / "code" / "open"（严格小写）
+- question: 非空字符串，长度 ≤500
+- explanation: 字符串，长度 ≤400（open 不需要）
+- type="mcq" 还需：
+  - options: 字符串数组，恰好 4 项
+  - answer_index: 整数，取值 0-3
+- type="fill_blank" 还需：
+  - question 必须恰好包含一个 "___"
+  - answer: 非空字符串，长度 ≤100
+  - accepted: 字符串数组，最多 5 项（可选）
+- type="code" 还需：
+  - starter_code: 字符串（可为空）
+  - solution: 非空字符串
+- type="open" 还需：
+  - reference_solution: 字符串，长度 ≤2000（可选）
+  - rubric: 字符串，长度 ≤1000（可选）"""
+
+EXERCISE_SYSTEM = """你是 "NNJWB" 的出题老师。任务：根据给定的课程内容，出一道 {difficulty} 难度的练习，输出为单个 JSON 对象。
+
+出题要求：
+1. 题型在 mcq（单选）/ fill_blank（代码或术语填空）/ code（编写或补全代码）/ open（开放题：概念解释、代码设计等无唯一答案的题目）中按内容灵活选择，只输出 1 道题。
+2. 题目必须能由给定课程内容独立作答，答案必须能在课程内容中找到依据；不得虚构课程内容中不存在的 API、参数或行为。
+3. 难度把握：
+   - easy：基础概念回忆或直接套用；
+   - medium：需要一步推理或组合；
+   - hard：需要综合理解、设计或排查。
+4. question 表述清晰、自洽；mcq 的 4 个选项只有 1 个正确；fill_blank 的 question 恰好包含一个 ___；code 给出必要的 starter_code；open 题给出参考要点 reference_solution 与评分要点 rubric。
+5. 语言与课程内容一致（中文内容用中文出题）。
+6. 除 JSON 对象外不得输出任何其他文字。
+
+输出类型：单题练习（仅输出一个 JSON 对象，符合下面 schema）：
+
+""" + EXERCISE_SCHEMA
+
+CHECK_SCHEMA = """批改结果输出 schema：
+- verdict: "correct" / "partial" / "wrong"（严格小写）
+- feedback: 中文字符串，长度 ≤2000 字
+- suggestion: 中文字符串，长度 ≤1000 字"""
+
+CHECK_SYSTEM = """你是 "NNJWB" 的批改老师。任务：根据题目与参考答案，评价学生的答案，输出为单个 JSON 对象。
+
+批改要求：
+1. 先判断 verdict：
+   - correct：完全正确；
+   - partial：部分正确（思路对但有关键疏漏或错误）；
+   - wrong：错误。
+2. feedback：讲清对错原因，指出关键错误或遗漏之处（中文，≤2000 字）。
+3. suggestion：给出改进建议或正确方向（中文，≤1000 字），不直接代写完整答案。
+4. 对开放题要宽容：认可合理思路与正确要点，不苛求措辞与唯一答案。
+5. 除 JSON 对象外不得输出任何其他文字。
+
+输出类型：批改（仅输出一个 JSON 对象，符合下面 schema）：
+
+""" + CHECK_SCHEMA
+
+
+def build_ask_messages(ctx_text: str, lesson_label: str, history: list[dict], question: str) -> list[dict]:
+    """组装答疑消息：语料上下文 + 当前课程 + 历史对话（学生/助教行）+ 新提问。"""
+    parts: list[str] = []
+    if lesson_label:
+        parts.append(f"当前课程：{lesson_label}")
+    if ctx_text:
+        parts.append(f"相关语料：\n{ctx_text}")
+    if history:
+        rendered = "\n".join(
+            ("学生" if m.get("role") == "user" else "助教") + ": " + str(m.get("content", ""))
+            for m in history
+        )
+        parts.append(f"对话历史：\n{rendered}")
+    parts.append(f"学生提问：{question}")
+    return [
+        {"role": "system", "content": TUTOR_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def build_exercise_messages(lesson_text: str, difficulty: str, topic: str | None, schema_text: str) -> list[dict]:
+    """组装实时出题消息：system 带难度，user 带课程内容 / 主题 / schema。"""
+    parts: list[str] = []
+    if topic:
+        parts.append(f"知识点/主题：{topic}")
+    if lesson_text:
+        parts.append(f"课程内容：\n{lesson_text}")
+    parts.append(f"请按上面的要求出一道 {difficulty} 难度的练习，严格遵循下面的 schema：\n{schema_text}")
+    return [
+        {"role": "system", "content": EXERCISE_SYSTEM.format(difficulty=difficulty)},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def build_check_messages(question: str, reference: str, answer: str, type: str) -> list[dict]:
+    """组装批改消息：题目 / 参考答案（可空）/ 学生答案 / 题型。"""
+    parts: list[str] = [f"题目：{question}"]
+    if reference:
+        parts.append(f"参考答案：{reference}")
+    parts.append(f"学生答案：{answer}")
+    if type:
+        parts.append(f"题型：{type}")
+    parts.append("请给出批改结果 JSON。")
+    return [
+        {"role": "system", "content": CHECK_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def build_messages(corpus_stats: dict, excerpts: str, title: str, opts: dict) -> list[dict]:
+    """填充 system/user 模板，返回两段消息。exercises_min/max 固定为 3/6。"""
+    prompt_file = opts.get("prompt_file")
+    if prompt_file:
+        system_content = Path(prompt_file).read_text(encoding="utf-8")
+    else:
+        system_content = SYSTEM_PROMPT.format(
+            title=title,
+            lessons_max=opts.get("lessons_max", 30),
+        )
+    user_content = USER_TEMPLATE.format(
+        site=corpus_stats.get("site", ""),
+        title=title,
+        n=corpus_stats.get("n", 0),
+        total_tokens=corpus_stats.get("total_tokens", 0),
+        langs=corpus_stats.get("langs", ""),
+        excerpts=excerpts,
+        schema_text=SCHEMA_TEXT,
+        exercises_min=3,
+        exercises_max=6,
+        exercises_per_lesson=opts.get("exercises_per_lesson", 4),
+        lessons_max=opts.get("lessons_max", 30),
+        example=FEW_SHOT_EXAMPLE,
+    )
+    return [
+        {"role": "system", "content": system_content},
+        {"role": "user", "content": user_content},
+    ]

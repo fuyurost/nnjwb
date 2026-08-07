@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+out/
+out-real/
+out-serve/
+.venv/
+WATCHDOG.yml
+build/
+dist/

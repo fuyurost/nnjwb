@@ -1,0 +1,1544 @@
+<!-- UI 采用 Material Design 3 (Apache-2.0) 设计规范自绘，代码为原创实现；另借鉴 Oh My Pi 的语义色 token 理念。 -->
+<!-- 内置第三方库见文件尾与 THIRD_PARTY_LICENSES.txt。 -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$TITLE</title>
+<style>
+:root {
+  /* MD3 基线浅色方案语义色 token */
+  --md-primary: #6750A4;
+  --md-on-primary: #FFFFFF;
+  --md-primary-container: #EADDFF;
+  --md-on-primary-container: #21005D;
+  --md-secondary: #625B71;
+  --md-secondary-container: #E8DEF8;
+  --md-on-secondary-container: #1D192B;
+  --md-tertiary: #7D5260;
+  --md-tertiary-container: #FFD8E4;
+  --md-on-tertiary-container: #31111D;
+  --md-error: #B3261E;
+  --md-error-container: #F9DEDC;
+  --md-on-error-container: #410E0B;
+  --md-surface: #FEF7FF;
+  --md-surface-container-low: #F7F2FA;
+  --md-surface-container: #F3EDF7;
+  --md-surface-container-high: #ECE6F0;
+  --md-surface-variant: #E7E0EC;
+  --md-on-surface: #1D1B20;
+  --md-on-surface-variant: #49454F;
+  --md-outline: #79747E;
+  --md-outline-variant: #CAC4D0;
+  --md-inverse-surface: #322F35;
+  --md-inverse-on-surface: #F3EDF7;
+  /* 语义扩展色：MD3 基线无 success token，取 Material 绿近似（用于“正确”反馈） */
+  --md-success: #1E7B34;
+  --md-success-container: #E6F4EA;
+  /* MD3 elevation 阴影（0/1/2/3 级） */
+  --md-elevation-0: none;
+  --md-elevation-1: 0 1px 2px rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15);
+  --md-elevation-2: 0 1px 2px rgba(0,0,0,.3), 0 2px 6px 2px rgba(0,0,0,.15);
+  --md-elevation-3: 0 4px 8px 3px rgba(0,0,0,.15), 0 1px 3px rgba(0,0,0,.3);
+  /* MD3 shape 圆角（4/8/12/16/28） */
+  --md-shape-xs: 4px;
+  --md-shape-sm: 8px;
+  --md-shape-md: 12px;
+  --md-shape-lg: 16px;
+  --md-shape-full: 28px;
+  --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  --code-bg: #0d1117;
+  --code-border: #30363d;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; padding: 0; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  color: var(--md-on-surface);
+  background: var(--md-surface);
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+body.drawer-open { overflow: hidden; }
+
+#app { display: flex; min-height: 100vh; }
+
+#sidebar {
+  width: 270px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--md-outline-variant);
+  background: var(--md-surface-container-low);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 18px 14px 30px;
+}
+
+#main { flex: 1; min-width: 0; padding: 28px 36px 64px; }
+
+.content { max-width: 820px; margin: 0 auto; }
+
+.brand { padding: 2px 6px 14px; border-bottom: 1px solid var(--md-outline-variant); margin-bottom: 12px; }
+.brand-title { font-size: 17px; font-weight: 500; letter-spacing: 0.2px; color: var(--md-primary); }
+.brand-sub { font-size: 12.5px; color: var(--md-on-surface-variant); margin-top: 2px; }
+.brand-sub:empty { display: none; }
+.brand-tech { font-size: 12px; color: var(--md-on-surface-variant); margin-top: 2px; opacity: 0.8; }
+
+.nav { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.nav-link {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 10px; border-radius: 8px;
+  color: var(--md-on-surface); text-decoration: none; font-size: 14px;
+}
+.nav-link:hover { background: var(--md-surface-container); }
+.nav-badge {
+  background: var(--md-primary-container); color: var(--md-on-primary-container);
+  border-radius: 10px;
+  font-size: 12px; line-height: 18px; min-width: 20px; text-align: center; padding: 0 6px;
+}
+
+.side-label { font-size: 12px; color: var(--md-on-surface-variant); padding: 0 10px 6px; }
+
+.lesson-list { display: flex; flex-direction: column; gap: 2px; }
+.lesson-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 8px;
+  color: var(--md-on-surface); text-decoration: none; font-size: 13.5px;
+}
+.lesson-item:hover { background: var(--md-surface-container); }
+.lesson-item.done .lesson-name { color: var(--md-on-surface-variant); }
+.dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--md-outline); background: var(--md-surface); flex-shrink: 0; }
+.dot.filled { background: var(--md-primary); border-color: var(--md-primary); }
+.lesson-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.page-title { font-size: 28px; font-weight: 400; letter-spacing: 0; margin: 0 0 6px; color: var(--md-on-surface); }
+.page-subtitle { color: var(--md-on-surface-variant); margin: 0 0 22px; font-size: 14.5px; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.stat {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-md);
+  padding: 14px 16px;
+  background: var(--md-surface-container-low);
+  box-shadow: var(--md-elevation-1);
+}
+.stat-num { font-size: 26px; font-weight: 600; color: var(--md-primary); }
+.stat-label { font-size: 13px; color: var(--md-on-surface-variant); margin-top: 2px; }
+
+.actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 28px; }
+
+.section-title { font-size: 20px; font-weight: 500; letter-spacing: 0.1px; margin: 0 0 12px; }
+
+.lesson-cards { display: flex; flex-direction: column; gap: 10px; }
+.lesson-card {
+  display: block;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-md);
+  padding: 14px 16px;
+  text-decoration: none;
+  color: var(--md-on-surface);
+  background: var(--md-surface);
+  box-shadow: var(--md-elevation-1);
+}
+.lesson-card:hover { border-color: var(--md-primary); box-shadow: var(--md-elevation-2); }
+.lesson-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.lesson-card-title { font-size: 16px; font-weight: 600; }
+.lesson-card-summary { font-size: 13.5px; color: var(--md-on-surface-variant); margin-top: 4px; }
+.lesson-card-meta { font-size: 12px; color: var(--md-on-surface-variant); margin-top: 6px; }
+.badge {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 12px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+.btn {
+  display: inline-block;
+  min-height: 40px;
+  padding: 8px 20px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--md-primary);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  line-height: 1.4;
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  text-align: center;
+}
+.btn:hover { background: rgba(103, 80, 164, 0.08); }
+.btn:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.primary { background: var(--md-primary); border-color: var(--md-primary); color: var(--md-on-primary); }
+.btn.primary:hover { background: var(--md-primary); filter: brightness(0.92); }
+.btn.tonal { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.btn.tonal:hover { background: var(--md-secondary-container); filter: brightness(0.96); }
+.btn.danger { background: var(--md-error); border-color: var(--md-error); color: #FFFFFF; }
+.btn.danger:hover { background: var(--md-error); filter: brightness(0.92); }
+.btn.ghost { background: transparent; color: var(--md-primary); }
+.btn.ghost:hover { background: rgba(103, 80, 164, 0.08); }
+.btn.danger-ghost { border-color: var(--md-error); color: var(--md-error); }
+.btn.danger-ghost:hover { background: var(--md-error-container); }
+
+.lesson-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lesson-head-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+
+.banner {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  border-radius: var(--md-shape-md);
+  padding: 10px 16px;
+  margin: 18px 0;
+  font-size: 14px;
+}
+
+.hidden { display: none !important; }
+
+.steps { display: flex; flex-direction: column; gap: 14px; margin-top: 20px; }
+.step-card {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-md);
+  padding: 16px 18px;
+  background: var(--md-surface);
+}
+.step-head { font-size: 12.5px; color: var(--md-on-surface-variant); margin-bottom: 8px; }
+
+.lesson-nav { display: flex; justify-content: space-between; gap: 12px; margin-top: 26px; }
+
+.refs {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-md);
+  margin-top: 18px;
+  background: var(--md-surface);
+}
+.refs summary { cursor: pointer; padding: 10px 14px; font-size: 14px; color: var(--md-on-surface-variant); }
+.refs-body { padding: 4px 14px 14px; }
+.ref { border-top: 1px solid var(--md-outline-variant); padding: 12px 0; }
+.ref-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; margin-bottom: 6px; }
+.ref-path { font-size: 13px; color: var(--md-on-surface-variant); font-family: var(--mono); }
+.ref-link { font-size: 13px; color: var(--md-primary); text-decoration: none; }
+.ref-link:hover { text-decoration: underline; }
+
+.md { font-size: 15px; line-height: 1.7; }
+.md h1, .md h2 { color: var(--md-on-surface); border-bottom: 1px solid var(--md-outline-variant); padding-bottom: 6px; }
+.md h1 { font-size: 22px; font-weight: 500; }
+.md h2 { font-size: 19px; font-weight: 500; }
+.md h3, .md h4, .md h5, .md h6 { color: var(--md-on-surface-variant); }
+.md h3 { font-size: 17px; font-weight: 500; }
+.md a { color: var(--md-primary); text-decoration: none; }
+.md a:hover { text-decoration: underline; }
+.md a.bad-link { color: var(--md-on-surface-variant); text-decoration: line-through; cursor: default; }
+.md code {
+  background: var(--md-surface-container-high);
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-xs);
+  padding: 1px 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--md-on-surface);
+}
+.md pre {
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--md-shape-md);
+  padding: 14px 16px;
+  overflow-x: auto;
+}
+.md pre code, .md pre code.hljs { background: transparent; border: none; padding: 0; color: #c9d1d9; font-size: 13.5px; line-height: 1.55; }
+.md blockquote {
+  margin: 10px 0;
+  padding: 2px 14px;
+  border-left: 3px solid var(--md-outline);
+  background: var(--md-surface-container-low);
+  border-radius: 0 var(--md-shape-sm) var(--md-shape-sm) 0;
+  color: var(--md-on-surface-variant);
+}
+.md hr { border: none; border-top: 1px solid var(--md-outline-variant); margin: 18px 0; }
+.md ul, .md ol { padding-left: 22px; }
+.md li::marker { color: var(--md-primary); }
+.md table { border-collapse: collapse; margin: 10px 0; }
+.md th, .md td { border: 1px solid var(--md-outline-variant); padding: 6px 10px; }
+.md th { background: var(--md-surface-container-high); }
+
+.ex-widget { margin-top: 10px; }
+.opt {
+  display: block; width: 100%; text-align: left;
+  margin: 6px 0; padding: 9px 14px;
+  border: 1px solid var(--md-outline); border-radius: var(--md-shape-sm);
+  background: var(--md-surface); color: var(--md-on-surface);
+  font-size: 14px; cursor: pointer; font-family: inherit;
+}
+.opt:hover { border-color: var(--md-primary); background: var(--md-surface-container-low); }
+.opt:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 1px; }
+.opt.right { border-color: var(--md-success); background: var(--md-success-container); color: var(--md-success); }
+.opt.wrong { border-color: var(--md-error); background: var(--md-error-container); color: var(--md-on-error-container); }
+
+.fill-row { display: flex; gap: 10px; margin: 10px 0; align-items: flex-end; }
+.fill-input, .chat-input {
+  flex: 1; min-width: 0;
+  background: var(--md-surface-container-high);
+  border: none;
+  border-bottom: 1px solid var(--md-outline);
+  border-radius: var(--md-shape-xs) var(--md-shape-xs) 0 0;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--md-on-surface);
+}
+.fill-input:focus, .chat-input:focus {
+  outline: none;
+  border-bottom: 2px solid var(--md-primary);
+}
+
+.code-input {
+  width: 100%; min-height: 140px;
+  padding: 10px 12px; margin: 10px 0;
+  border: none;
+  border-bottom: 1px solid var(--md-outline);
+  border-radius: var(--md-shape-xs) var(--md-shape-xs) 0 0;
+  background: var(--md-surface-container-high); color: var(--md-on-surface);
+  font-family: var(--mono); font-size: 13px;
+  resize: vertical;
+}
+.code-input:focus { outline: none; border-bottom: 2px solid var(--md-primary); }
+
+.sol { margin: 10px 0; }
+.sol pre { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: var(--md-shape-md); padding: 14px 16px; overflow-x: auto; }
+.sol pre code, .sol pre code.hljs { font-family: var(--mono); font-size: 13.5px; line-height: 1.55; }
+
+.feedback { margin-top: 12px; padding: 10px 14px; border-radius: var(--md-shape-md); font-size: 14px; }
+.feedback.ok { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.feedback.no { background: var(--md-error-container); color: var(--md-on-error-container); }
+.feedback.part { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.fb-title { font-weight: 600; margin-bottom: 4px; }
+
+.grade-row { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.grade-btn { border: 1px solid var(--md-outline); color: var(--md-primary); }
+.grade-btn:hover { background: var(--md-primary-container); }
+
+.review-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.review-progress { color: var(--md-on-surface-variant); font-size: 13.5px; margin: 4px 0 12px; }
+.review-done { text-align: center; padding: 48px 0; }
+.review-done-title { font-size: 20px; color: var(--md-success); margin-bottom: 18px; }
+
+.page-footer {
+  margin-top: 40px; padding-top: 16px;
+  border-top: 1px solid var(--md-outline-variant);
+  color: var(--md-on-surface-variant);
+  font-size: 12.5px;
+}
+
+/* 实时模式（LIVE）组件 */
+.fab {
+  position: fixed;
+  right: 24px; bottom: 24px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 56px;
+  padding: 0 24px;
+  border: none;
+  border-radius: var(--md-shape-full);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  box-shadow: var(--md-elevation-2);
+  cursor: pointer;
+}
+.fab:hover { box-shadow: var(--md-elevation-3); }
+.fab:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
+
+.drawer-scrim {
+  position: fixed;
+  top: 0; right: 0; bottom: 0; left: 0;
+  background: rgba(0, 0, 0, 0.32);
+  z-index: 70;
+}
+.drawer {
+  position: fixed;
+  top: 0; right: 0;
+  width: 400px;
+  max-width: 92vw;
+  height: 100vh;
+  z-index: 80;
+  background: var(--md-surface);
+  box-shadow: var(--md-elevation-3);
+  display: flex;
+  flex-direction: column;
+}
+.drawer-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 16px 12px 20px;
+  border-bottom: 1px solid var(--md-outline-variant);
+}
+.drawer-title { font-size: 20px; font-weight: 500; letter-spacing: 0; }
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.live-section-title {
+  font-size: 14px; font-weight: 500;
+  color: var(--md-on-surface-variant);
+  letter-spacing: 0.1px;
+  margin-bottom: 10px;
+}
+.chips { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.chip {
+  height: 32px;
+  padding: 0 16px;
+  border: 1px solid var(--md-outline);
+  border-radius: var(--md-shape-sm);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.chip:hover { background: var(--md-surface-container); }
+.chip.active {
+  background: var(--md-secondary-container);
+  border-color: transparent;
+  color: var(--md-on-secondary-container);
+}
+.live-ask-row { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+.progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--md-surface-container-high);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.progress::after {
+  content: "";
+  display: block;
+  height: 100%;
+  width: 40%;
+  background: var(--md-primary);
+  animation: md-progress 1.1s ease-in-out infinite;
+}
+@keyframes md-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(350%); }
+}
+.live-ex .ex-widget { margin-top: 6px; }
+
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 320px;
+  padding: 2px;
+}
+.chat-bubble {
+  max-width: 85%;
+  padding: 10px 14px;
+  border-radius: var(--md-shape-lg);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.chat-bubble.user {
+  align-self: flex-end;
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  border-bottom-right-radius: var(--md-shape-xs);
+}
+.chat-bubble.assistant {
+  align-self: flex-start;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  border-bottom-left-radius: var(--md-shape-xs);
+}
+.chat-bubble.loading { color: var(--md-on-surface-variant); }
+.chat-input-row { display: flex; gap: 8px; margin-top: 10px; }
+
+.verdict {
+  display: inline-block;
+  padding: 2px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  margin-top: 10px;
+}
+.verdict.ok { background: var(--md-success-container); color: var(--md-success); }
+.verdict.part { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.verdict.no { background: var(--md-error-container); color: var(--md-on-error-container); }
+
+.snackbar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%) translateY(80px);
+  z-index: 90;
+  background: var(--md-inverse-surface);
+  color: var(--md-inverse-on-surface);
+  padding: 10px 18px;
+  border-radius: var(--md-shape-xs);
+  font-size: 14px;
+  max-width: 80vw;
+  box-shadow: var(--md-elevation-3);
+  transition: transform 0.2s ease, opacity 0.2s ease;
+  opacity: 0;
+  pointer-events: none;
+}
+.snackbar.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+@media (max-width: 860px) {
+  #app { flex-direction: column; }
+  #sidebar {
+    width: 100%; height: auto; position: static;
+    border-right: none; border-bottom: 1px solid var(--md-outline-variant);
+    overflow-y: visible;
+  }
+  #main { padding: 20px 16px 56px; }
+  .lesson-nav { flex-direction: column; }
+  .fab { right: 16px; bottom: 16px; }
+}
+@media (max-width: 520px) {
+  .drawer { width: 100%; max-width: 100%; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+<aside id="sidebar">
+  <div class="brand">
+    <div class="brand-title">$TITLE</div>
+    <div class="brand-sub">$SUBTITLE</div>
+    <div class="brand-tech">$TECH</div>
+  </div>
+  <nav class="nav" id="side-nav"></nav>
+  <div class="side-label">课程</div>
+  <div class="lesson-list" id="side-lessons"></div>
+</aside>
+<main id="main"></main>
+</div>
+<script id="curriculum" type="application/json">$CURRICULUM_JSON</script>
+<script>$MARKED_JS</script>
+<script>$HIGHLIGHT_JS</script>
+<style>$HIGHLIGHT_CSS</style>
+<script>
+(function () {
+  "use strict";
+
+  var C = JSON.parse(document.getElementById("curriculum").textContent);
+  var L = C.lessons || [];
+  var TITLE = C.title || "";
+  var INTERVALS = [1, 2, 4, 8, 16];
+  var DAY = 86400000;
+  var LIVE = (location.protocol === "http:" || location.protocol === "https:");
+
+  function hashStr(s) {
+    var h = 5381, i;
+    for (i = 0; i < s.length; i++) {
+      h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    }
+    return h.toString(36);
+  }
+
+  var KEY = "nnjwb:" + hashStr(TITLE || "") + ":" + hashStr(JSON.stringify(L.map(function (l) {
+    return l.id + "|" + l.steps.map(function (s) {
+      return s.kind + ":" + (s.type || "");
+    }).join(",");
+  })));
+
+  var progress = loadJSON(KEY + ":progress", {});
+  var srs = loadJSON(KEY + ":srs", {});
+  var days = loadJSON(KEY + ":days", []);
+
+  function loadJSON(k, fallback) {
+    try {
+      var s = localStorage.getItem(k);
+      return (s === null) ? fallback : JSON.parse(s);
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function saveJSON(k, v) {
+    try {
+      localStorage.setItem(k, JSON.stringify(v));
+    } catch (e) {}
+  }
+
+  function pad2(n) {
+    return (n < 10 ? "0" : "") + n;
+  }
+
+  function dateStr(d) {
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+
+  function todayStr() {
+    return dateStr(new Date());
+  }
+
+  function recordDay() {
+    var t = todayStr();
+    if (days.indexOf(t) === -1) {
+      days.push(t);
+      saveJSON(KEY + ":days", days);
+    }
+  }
+
+  function streak() {
+    var set = {};
+    var i, d, s, n = 0;
+    for (i = 0; i < days.length; i++) set[days[i]] = true;
+    d = new Date();
+    if (!set[dateStr(d)]) d.setDate(d.getDate() - 1);
+    while (true) {
+      s = dateStr(d);
+      if (!set[s]) break;
+      n++;
+      d.setDate(d.getDate() - 1);
+    }
+    return n;
+  }
+
+  function lessonDone(les) {
+    var p = progress[les.id];
+    if (!p) return false;
+    for (var i = 0; i < les.steps.length; i++) {
+      if (!p[i]) return false;
+    }
+    return true;
+  }
+
+  function lessonProgressCount(les) {
+    var p = progress[les.id];
+    if (!p) return 0;
+    var n = 0, i;
+    for (i = 0; i < les.steps.length; i++) {
+      if (p[i]) n++;
+    }
+    return n;
+  }
+
+  function markDone(les, i) {
+    if (!progress[les.id]) progress[les.id] = {};
+    progress[les.id][i] = true;
+    saveJSON(KEY + ":progress", progress);
+    recordDay();
+  }
+
+  function totalExercises() {
+    var n = 0, i, j;
+    for (i = 0; i < L.length; i++) {
+      for (j = 0; j < L[i].steps.length; j++) {
+        if (L[i].steps[j].kind === "exercise") n++;
+      }
+    }
+    return n;
+  }
+
+  function dueCards() {
+    var now = Date.now();
+    var out = [];
+    var i, j;
+    for (i = 0; i < L.length; i++) {
+      var les = L[i];
+      for (j = 0; j < les.steps.length; j++) {
+        var st = les.steps[j];
+        if (st.kind !== "exercise") continue;
+        var card = srs[les.id + "#" + j];
+        var due = card ? card.due : 0;
+        if (due <= now) {
+          out.push({ lesson: les, step: st, stepIdx: j, due: due });
+        }
+      }
+    }
+    out.sort(function (a, b) { return a.due - b.due; });
+    return out;
+  }
+
+  function gradeCard(les, i, level) {
+    var cardId = les.id + "#" + i;
+    var card = srs[cardId] || { lvl: 0, due: Date.now() };
+    var now = Date.now();
+    if (level === 0) {
+      card.lvl = 0;
+      card.due = now + DAY;
+    } else if (level === 1) {
+      card.lvl = Math.min(4, card.lvl + 1);
+      card.due = now + INTERVALS[card.lvl] * DAY;
+    } else {
+      card.lvl = Math.min(4, card.lvl + 2);
+      card.due = now + INTERVALS[card.lvl] * DAY;
+    }
+    srs[cardId] = card;
+    saveJSON(KEY + ":srs", srs);
+    markDone(les, i);
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  var ALLOWED_TAGS = {
+    P: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1,
+    PRE: 1, CODE: 1, BLOCKQUOTE: 1, UL: 1, OL: 1, LI: 1,
+    TABLE: 1, THEAD: 1, TBODY: 1, TFOOT: 1, TR: 1, TH: 1, TD: 1,
+    STRONG: 1, B: 1, EM: 1, I: 1, A: 1, HR: 1, BR: 1, SPAN: 1, DIV: 1,
+    DEL: 1, S: 1, SUB: 1, SUP: 1, MARK: 1, SMALL: 1, DL: 1, DT: 1, DD: 1
+  };
+
+  function digitsOnly(s) {
+    var str = String(s);
+    return str !== "" && str.search(/\D/) === -1;
+  }
+
+  function sanitizeHtml(html) {
+    try {
+      var d = document.createElement("div");
+      d.innerHTML = html;
+      var nodes = d.getElementsByTagName("*");
+      var i;
+      for (i = nodes.length - 1; i >= 0; i--) {
+        var el = nodes[i];
+        var tag = el.tagName.toUpperCase();
+        if (!ALLOWED_TAGS[tag]) {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          continue;
+        }
+        var badHref = false;
+        if (tag === "A") {
+          var href = el.getAttribute("href");
+          if (href !== null && !/^https?:/i.test(href)) badHref = true;
+        }
+        var attrs = el.attributes;
+        var j, names = [];
+        for (j = 0; j < attrs.length; j++) {
+          var lower = attrs[j].name.toLowerCase();
+          if (tag === "A") {
+            if (lower !== "href") names.push(attrs[j].name);
+          } else if (tag === "TD" || tag === "TH") {
+            if (lower !== "colspan" && lower !== "rowspan") names.push(attrs[j].name);
+          } else if (tag === "CODE") {
+            if (lower !== "class") names.push(attrs[j].name);
+          } else {
+            names.push(attrs[j].name);
+          }
+        }
+        for (j = 0; j < names.length; j++) {
+          el.removeAttribute(names[j]);
+        }
+        if (badHref) {
+          el.removeAttribute("href");
+          el.classList.add("bad-link");
+        }
+      }
+      return d.innerHTML;
+    } catch (e) {
+      return escapeHtml(html);
+    }
+  }
+
+  function md(s) {
+    if (!s) return "";
+    try {
+      return sanitizeHtml(marked.parse(s, { gfm: true, breaks: true }));
+    } catch (e) {
+      return escapeHtml(s);
+    }
+  }
+
+  function highlightScope(root) {
+    var codes = root.querySelectorAll("pre code");
+    for (var i = 0; i < codes.length; i++) {
+      var el = codes[i];
+      if (el.getAttribute("data-highlighted")) continue;
+      try {
+        hljs.highlightElement(el);
+      } catch (e) {}
+    }
+  }
+
+  function footerEl() {
+    var f = document.createElement("footer");
+    f.className = "page-footer";
+    f.textContent = "由 nnjwb 生成 · 内置 marked.js (MIT) / highlight.js (BSD-3-Clause)";
+    return f;
+  }
+
+  function route() {
+    var h = window.location.hash || "";
+    if (h.indexOf("#/lesson/") === 0) {
+      return { name: "lesson", id: decodeURIComponent(h.slice(9)) };
+    }
+    if (h.indexOf("#/review") === 0) {
+      return { name: "review" };
+    }
+    return { name: "dashboard" };
+  }
+
+  function renderSidebar() {
+    var nav = document.getElementById("side-nav");
+    var h = "";
+    h += '<a class="nav-link" href="#/dashboard">首页·进度</a>';
+    var due = dueCards().length;
+    h += '<a class="nav-link" href="#/review">滚动复习';
+    if (due > 0) h += '<span class="nav-badge">' + due + '</span>';
+    h += '</a>';
+    nav.innerHTML = h;
+    var ls = document.getElementById("side-lessons");
+    var s = "";
+    for (var i = 0; i < L.length; i++) {
+      var les = L[i];
+      var done = lessonDone(les);
+      s += '<a class="lesson-item' + (done ? " done" : "") + '" href="#/lesson/' + encodeURIComponent(les.id) + '">';
+      s += '<span class="dot' + (done ? " filled" : "") + '"></span>';
+      s += '<span class="lesson-name">' + escapeHtml(les.title) + '</span>';
+      s += '</a>';
+    }
+    ls.innerHTML = s;
+  }
+
+  function statCard(num, label) {
+    return '<div class="stat"><div class="stat-num">' + escapeHtml(String(num)) + '</div><div class="stat-label">' + escapeHtml(label) + '</div></div>';
+  }
+
+  function renderDashboard(main) {
+    var doneLessons = 0;
+    var i;
+    for (i = 0; i < L.length; i++) {
+      if (lessonDone(L[i])) doneLessons++;
+    }
+    var due = dueCards().length;
+    var h = '<div class="content">';
+    h += '<h1 class="page-title">' + escapeHtml(TITLE) + '</h1>';
+    if (C.subtitle) h += '<p class="page-subtitle">' + escapeHtml(C.subtitle) + '</p>';
+    h += '<div class="stats">';
+    h += statCard(doneLessons + "/" + L.length, "已学课程");
+    h += statCard(totalExercises(), "练习卡");
+    h += statCard(due, "待复习");
+    h += statCard(streak(), "连续学习（天）");
+    h += '</div>';
+    h += '<div class="actions">';
+    h += '<a class="btn primary" href="#/review">开始今日复习</a>';
+    h += '<button class="btn ghost" id="btn-relearn">全部重学</button>';
+    h += '<button class="btn danger" id="btn-reset">重置全部进度</button>';
+    h += '</div>';
+    h += '<h2 class="section-title">课程</h2>';
+    h += '<div class="lesson-cards">';
+    for (i = 0; i < L.length; i++) {
+      var les = L[i];
+      var exN = 0;
+      var j;
+      for (j = 0; j < les.steps.length; j++) {
+        if (les.steps[j].kind === "exercise") exN++;
+      }
+      h += '<a class="lesson-card" href="#/lesson/' + encodeURIComponent(les.id) + '">';
+      h += '<div class="lesson-card-head"><span class="lesson-card-title">' + escapeHtml(les.title) + '</span>';
+      if (lessonDone(les)) h += '<span class="badge">已完成</span>';
+      h += '</div>';
+      h += '<div class="lesson-card-summary">' + escapeHtml(les.summary || "") + '</div>';
+      h += '<div class="lesson-card-meta">已完成 ' + lessonProgressCount(les) + "/" + les.steps.length + " 步 · " + exN + " 个练习</div>";
+      h += '</a>';
+    }
+    h += '</div>';
+    h += '</div>';
+    main.innerHTML = h;
+    main.querySelector(".content").appendChild(footerEl());
+    var b1 = document.getElementById("btn-relearn");
+    if (b1) {
+      b1.addEventListener("click", function () {
+        if (window.confirm("确定要全部重学吗？将清空所有课程的学习进度（练习卡记录保留）。")) {
+          progress = {};
+          saveJSON(KEY + ":progress", progress);
+          render();
+        }
+      });
+    }
+    var b2 = document.getElementById("btn-reset");
+    if (b2) {
+      b2.addEventListener("click", function () {
+        if (window.confirm("确定要重置全部进度吗？将清空学习进度、练习卡与学习记录，且无法恢复。")) {
+          progress = {};
+          srs = {};
+          days = [];
+          saveJSON(KEY + ":progress", progress);
+          saveJSON(KEY + ":srs", srs);
+          saveJSON(KEY + ":days", days);
+          render();
+        }
+      });
+    }
+    window.scrollTo(0, 0);
+  }
+
+  function findLesson(id) {
+    for (var i = 0; i < L.length; i++) {
+      if (L[i].id === id) return { lesson: L[i], index: i };
+    }
+    return null;
+  }
+
+  function updateLessonStatus(id) {
+    var found = findLesson(id);
+    if (!found) return;
+    var banner = document.getElementById("lesson-banner");
+    if (banner) banner.classList.toggle("hidden", !lessonDone(found.lesson));
+    renderSidebar();
+  }
+
+  function renderLesson(main, id) {
+    var found = findLesson(id);
+    if (!found) {
+      renderDashboard(main);
+      return;
+    }
+    var les = found.lesson;
+    var idx = found.index;
+    var h = '<div class="content">';
+    h += '<div class="lesson-head">';
+    h += '<h1 class="page-title">' + escapeHtml(les.title) + '</h1>';
+    h += '<div class="lesson-head-actions">';
+    if (LIVE) h += '<button class="btn ghost" id="btn-live-lesson">AI 实时出题</button>';
+    h += '<button class="btn ghost danger-ghost" id="btn-relearn-lesson">重学本课</button>';
+    h += '</div>';
+    h += '</div>';
+    if (les.summary) h += '<p class="page-subtitle">' + escapeHtml(les.summary) + '</p>';
+    if (les.references && les.references.length) {
+      h += '<details class="refs"><summary>查看原文</summary><div class="refs-body">';
+      for (var r = 0; r < les.references.length; r++) {
+        var ref = les.references[r];
+        h += '<div class="ref">';
+        h += '<div class="ref-head">';
+        h += '<span class="ref-path">' + escapeHtml(ref.path || "") + (ref.heading ? " # " + escapeHtml(ref.heading) : "") + '</span>';
+        if (ref.url && /^https?:/i.test(ref.url)) {
+          h += '<a class="ref-link" href="' + escapeHtml(ref.url) + '" target="_blank" rel="noopener noreferrer">打开原文</a>';
+        }
+        h += '</div>';
+        h += '<div class="md">' + md(ref.markdown || "") + '</div>';
+        h += '</div>';
+      }
+      h += '</div></details>';
+    }
+    h += '<div class="banner hidden" id="lesson-banner">本课已全部完成！建议进入「滚动复习」巩固。</div>';
+    h += '<div class="steps" id="steps"></div>';
+    h += '<div class="lesson-nav">';
+    if (idx > 0) {
+      h += '<a class="btn ghost" href="#/lesson/' + encodeURIComponent(L[idx - 1].id) + '">上一课</a>';
+    } else {
+      h += '<span></span>';
+    }
+    if (idx < L.length - 1) {
+      h += '<a class="btn primary" href="#/lesson/' + encodeURIComponent(L[idx + 1].id) + '">下一课</a>';
+    } else {
+      h += '<a class="btn primary" href="#/review">去复习</a>';
+    }
+    h += '</div>';
+    h += '</div>';
+    main.innerHTML = h;
+    var stepsEl = document.getElementById("steps");
+    var i;
+    for (i = 0; i < les.steps.length; i++) {
+      var st = les.steps[i];
+      var card = document.createElement("div");
+      card.className = "step-card " + (st.kind === "exercise" ? "exercise" : "teach");
+      var head = document.createElement("div");
+      head.className = "step-head";
+      head.textContent = "第 " + (i + 1) + " 步" + (st.kind === "exercise" ? " · 练习" : "");
+      card.appendChild(head);
+      if (st.kind === "teach") {
+        var body = document.createElement("div");
+        body.className = "md";
+        body.innerHTML = md(st.markdown || "");
+        card.appendChild(body);
+        stepsEl.appendChild(card);
+        markDone(les, i);
+      } else {
+        var q = document.createElement("div");
+        q.className = "md";
+        q.innerHTML = md(st.question || "");
+        card.appendChild(q);
+        stepsEl.appendChild(card);
+        renderExerciseWidget(card, les, st, i, {
+          mode: "lesson",
+          onFinish: function () { updateLessonStatus(les.id); }
+        });
+      }
+    }
+    main.querySelector(".content").appendChild(footerEl());
+    var lb = document.getElementById("btn-live-lesson");
+    if (lb) {
+      lb.addEventListener("click", function () {
+        liveLessonId = les.id;
+        openDrawer();
+        askExercise();
+      });
+    }
+    var rb = document.getElementById("btn-relearn-lesson");
+    if (rb) {
+      rb.addEventListener("click", function () {
+        if (window.confirm("确定要重学本课吗？将清空本课的全部学习进度（练习卡记录保留）。")) {
+          delete progress[les.id];
+          saveJSON(KEY + ":progress", progress);
+          render();
+        }
+      });
+    }
+    updateLessonStatus(les.id);
+    highlightScope(main);
+    window.scrollTo(0, 0);
+  }
+
+  function renderExerciseWidget(container, les, st, stepIdx, opts) {
+    var live = !!(opts && (opts.live || opts.mode === "live"));
+    var locked = false;
+    var graded = false;
+    var box = document.createElement("div");
+    box.className = "ex-widget";
+    container.appendChild(box);
+
+    var feedbackEl = document.createElement("div");
+    feedbackEl.className = "feedback hidden";
+
+    var gradeRow = document.createElement("div");
+    gradeRow.className = "grade-row hidden";
+    var gradeNames = ["没掌握", "记住了", "很熟"];
+    var g;
+    for (g = 0; g < gradeNames.length; g++) {
+      (function (level) {
+        var b = document.createElement("button");
+        b.className = "btn grade-btn";
+        b.textContent = gradeNames[level];
+        b.addEventListener("click", function () {
+          if (graded) return;
+          graded = true;
+          gradeCard(les, stepIdx, level);
+          gradeRow.classList.add("hidden");
+          if (opts.onFinish) opts.onFinish();
+        });
+        gradeRow.appendChild(b);
+      })(g);
+    }
+
+    function showFeedback(state, html) {
+      feedbackEl.className = "feedback " + state;
+      feedbackEl.innerHTML = html;
+      feedbackEl.classList.remove("hidden");
+      highlightScope(box);
+    }
+
+    function showGrades() {
+      gradeRow.classList.remove("hidden");
+    }
+
+    function lock() {
+      locked = true;
+    }
+
+    if (st.type === "mcq") {
+      var options = st.options || [];
+      var correctIdx = Number(st.answer_index);
+      var o;
+      for (o = 0; o < options.length; o++) {
+        (function (oi) {
+          var b = document.createElement("button");
+          b.className = "opt";
+          b.textContent = options[oi];
+          b.addEventListener("click", function () {
+            if (locked) return;
+            lock();
+            var ok = (oi === correctIdx);
+            b.classList.add(ok ? "right" : "wrong");
+            if (!ok) {
+              var btns = box.querySelectorAll(".opt");
+              if (btns[correctIdx]) btns[correctIdx].classList.add("right");
+            }
+            var expl = md(st.explanation || "");
+            if (ok) {
+              showFeedback("ok", '<div class="fb-title">回答正确！</div><div class="md">' + expl + '</div>');
+            } else {
+              showFeedback("no", '<div class="fb-title">回答错误。</div><div class="md">' + expl + '</div>');
+            }
+            showGrades();
+          });
+          box.appendChild(b);
+        })(o);
+      }
+    } else if (st.type === "fill_blank") {
+      var input = document.createElement("input");
+      input.type = "text";
+      input.className = "fill-input";
+      input.placeholder = "请输入答案";
+      var submit = document.createElement("button");
+      submit.className = "btn primary";
+      submit.textContent = "提交";
+      var row = document.createElement("div");
+      row.className = "fill-row";
+      row.appendChild(input);
+      row.appendChild(submit);
+      box.appendChild(row);
+
+      function normExact(s) {
+        return String(s || "").trim().replace(/\s+/g, " ");
+      }
+
+      function normFold(s) {
+        return normExact(s).toLowerCase();
+      }
+
+      function check() {
+        if (locked) return;
+        lock();
+        var ok = (normExact(input.value) === normExact(st.answer));
+        if (!ok && st.accepted && st.accepted.length) {
+          for (var a = 0; a < st.accepted.length; a++) {
+            if (normExact(input.value) === normExact(st.accepted[a])) { ok = true; break; }
+          }
+        }
+        if (!ok) {
+          var folded = normFold(input.value);
+          ok = (folded === normFold(st.answer));
+          if (!ok && st.accepted && st.accepted.length) {
+            for (var b = 0; b < st.accepted.length; b++) {
+              if (folded === normFold(st.accepted[b])) { ok = true; break; }
+            }
+          }
+        }
+        var expl = md(st.explanation || "");
+        if (ok) {
+          showFeedback("ok", '<div class="fb-title">回答正确！</div><div class="md">' + expl + '</div>');
+        } else {
+          showFeedback("no", '<div class="fb-title">回答错误。</div><div class="md">参考答案：' + escapeHtml(String(st.answer)) + '</div><div class="md">' + expl + '</div>');
+        }
+        showGrades();
+      }
+
+      submit.addEventListener("click", check);
+      input.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") check();
+      });
+    } else if (st.type === "code") {
+      var ta = document.createElement("textarea");
+      ta.className = "code-input";
+      ta.placeholder = "在这里书写你的代码";
+      ta.value = st.starter_code || "";
+      var showBtn = document.createElement("button");
+      showBtn.className = "btn ghost";
+      showBtn.textContent = "显示参考答案";
+      var solBox = document.createElement("div");
+      solBox.className = "sol hidden";
+      box.appendChild(ta);
+      box.appendChild(showBtn);
+      box.appendChild(solBox);
+      showBtn.addEventListener("click", function () {
+        solBox.innerHTML = "";
+        var pre = document.createElement("pre");
+        var code = document.createElement("code");
+        code.textContent = st.solution || "";
+        pre.appendChild(code);
+        solBox.appendChild(pre);
+        solBox.classList.remove("hidden");
+        showBtn.classList.add("hidden");
+        showGrades();
+        highlightScope(solBox);
+      });
+    } else if (st.type === "open") {
+      var ota = document.createElement("textarea");
+      ota.className = "code-input";
+      ota.placeholder = "在这里写下你的回答";
+      var checkBtn = document.createElement("button");
+      checkBtn.className = "btn primary";
+      checkBtn.textContent = "让 AI 批改";
+      var verdictEl = document.createElement("div");
+      verdictEl.className = "verdict hidden";
+      box.appendChild(ota);
+      box.appendChild(checkBtn);
+      box.appendChild(verdictEl);
+      checkBtn.addEventListener("click", function () {
+        if (locked) return;
+        lock();
+        checkBtn.disabled = true;
+        checkBtn.textContent = "批改中…";
+        apiPost("/api/check", {
+          question: st.question || "",
+          answer: ota.value,
+          reference: st.reference_solution || null,
+          type: "open"
+        }, function (res) {
+          checkBtn.disabled = false;
+          if (res.error) {
+            locked = false;
+            checkBtn.textContent = "让 AI 批改";
+            return;
+          }
+          var vText = (res.verdict === "correct") ? "正确" : ((res.verdict === "partial") ? "部分正确" : "不正确");
+          verdictEl.className = "verdict " + (res.verdict === "correct" ? "ok" : (res.verdict === "partial" ? "part" : "no"));
+          verdictEl.textContent = vText;
+          verdictEl.classList.remove("hidden");
+          var fb = "";
+          if (res.feedback) fb += '<div class="md">' + md(res.feedback) + '</div>';
+          if (res.suggestion) fb += '<div class="md">建议：' + md(res.suggestion) + '</div>';
+          showFeedback(res.verdict === "wrong" ? "no" : (res.verdict === "partial" ? "part" : "ok"), fb);
+        });
+      });
+    }
+
+    box.appendChild(feedbackEl);
+    if (!live) box.appendChild(gradeRow);
+  }
+
+  function renderReview(main) {
+    var queue = dueCards();
+    var content = document.createElement("div");
+    content.className = "content";
+    main.innerHTML = "";
+    main.appendChild(content);
+
+    var head = document.createElement("div");
+    head.className = "review-head";
+    var h1 = document.createElement("h1");
+    h1.className = "page-title";
+    h1.textContent = "滚动复习";
+    var exitBtn = document.createElement("a");
+    exitBtn.className = "btn ghost";
+    exitBtn.href = "#/dashboard";
+    exitBtn.textContent = "退出复习";
+    head.appendChild(h1);
+    head.appendChild(exitBtn);
+    content.appendChild(head);
+
+    var holder = document.createElement("div");
+    holder.className = "review-body";
+    content.appendChild(holder);
+
+    var state = { idx: 0 };
+
+    function next() {
+      renderSidebar();
+      holder.innerHTML = "";
+      if (state.idx >= queue.length) {
+        var done = document.createElement("div");
+        done.className = "review-done";
+        var dt = document.createElement("div");
+        dt.className = "review-done-title";
+        dt.textContent = "今日复习完成！";
+        var back = document.createElement("a");
+        back.className = "btn primary";
+        back.href = "#/dashboard";
+        back.textContent = "返回首页";
+        done.appendChild(dt);
+        done.appendChild(back);
+        holder.appendChild(done);
+        window.scrollTo(0, 0);
+        return;
+      }
+      var item = queue[state.idx];
+      var prog = document.createElement("div");
+      prog.className = "review-progress";
+      prog.textContent = "第 " + (state.idx + 1) + "/" + queue.length + " 题（来自「" + item.lesson.title + "」）";
+      holder.appendChild(prog);
+      var card = document.createElement("div");
+      card.className = "step-card exercise";
+      var sh = document.createElement("div");
+      sh.className = "step-head";
+      sh.textContent = "滚动复习 · 练习";
+      card.appendChild(sh);
+      var q = document.createElement("div");
+      q.className = "md";
+      q.innerHTML = md(item.step.question || "");
+      card.appendChild(q);
+      holder.appendChild(card);
+      renderExerciseWidget(card, item.lesson, item.step, item.stepIdx, {
+        mode: "review",
+        onFinish: function () {
+          state.idx = state.idx + 1;
+          next();
+        }
+      });
+      highlightScope(holder);
+      window.scrollTo(0, 0);
+    }
+
+    next();
+    content.appendChild(footerEl());
+  }
+
+  function render() {
+    var r = route();
+    var main = document.getElementById("main");
+    if (r.name === "lesson") {
+      renderLesson(main, r.id);
+    } else if (r.name === "review") {
+      renderReview(main);
+    } else {
+      renderDashboard(main);
+    }
+    renderSidebar();
+  }
+
+  /* ---- LIVE 模式（本地后端服务，http/https 下启用） ---- */
+  var liveLessonId = null;
+  var liveDifficulty = "medium";
+  var liveHistory = [];
+  var snackbarEl = null;
+
+  function snackbar(msg) {
+    if (!snackbarEl) {
+      snackbarEl = document.createElement("div");
+      snackbarEl.className = "snackbar";
+      document.body.appendChild(snackbarEl);
+    }
+    snackbarEl.textContent = msg;
+    snackbarEl.classList.add("show");
+    clearTimeout(snackbarEl._t);
+    snackbarEl._t = setTimeout(function () {
+      snackbarEl.classList.remove("show");
+    }, 3200);
+  }
+
+  function apiPost(path, body, cb) {
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", path, true);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      var res = null;
+      try {
+        res = JSON.parse(xhr.responseText || "null");
+      } catch (e) {
+        res = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && res && !res.error) {
+        cb(res);
+        return;
+      }
+      var msg = (res && res.error) ? res.error : "请求失败（" + xhr.status + "）";
+      snackbar(msg);
+      cb({ error: msg });
+    };
+    xhr.onerror = function () {
+      snackbar("网络错误，无法连接本地服务");
+      cb({ error: "网络错误，无法连接本地服务" });
+    };
+    xhr.send(JSON.stringify(body));
+  }
+
+  function openDrawer() {
+    var scrim = document.querySelector(".drawer-scrim");
+    var drawer = document.querySelector(".drawer");
+    if (!scrim || !drawer) return;
+    scrim.classList.remove("hidden");
+    drawer.classList.remove("hidden");
+    document.body.classList.add("drawer-open");
+  }
+
+  function closeDrawer() {
+    var scrim = document.querySelector(".drawer-scrim");
+    var drawer = document.querySelector(".drawer");
+    if (scrim) scrim.classList.add("hidden");
+    if (drawer) drawer.classList.add("hidden");
+    document.body.classList.remove("drawer-open");
+  }
+
+  function askExercise() {
+    var btn = document.getElementById("btn-ask-exercise");
+    var regen = document.getElementById("btn-regenerate");
+    var prog = document.getElementById("live-progress");
+    var exBox = document.getElementById("live-ex");
+    if (!btn || !prog || !exBox) return;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    regen.classList.add("hidden");
+    prog.classList.remove("hidden");
+    exBox.innerHTML = "";
+    apiPost("/api/exercise", {
+      lesson_id: liveLessonId,
+      topic: null,
+      difficulty: liveDifficulty
+    }, function (res) {
+      btn.disabled = false;
+      prog.classList.add("hidden");
+      if (res.error) return;
+      if (!res.exercise) {
+        snackbar("出题失败：返回数据不完整");
+        return;
+      }
+      renderLiveExercise(exBox, res.exercise);
+      regen.classList.remove("hidden");
+    });
+  }
+
+  function renderLiveExercise(box, ex) {
+    box.innerHTML = "";
+    var step = {
+      kind: "exercise",
+      type: ex.type || "open",
+      question: ex.question || "",
+      options: ex.options,
+      answer_index: ex.answer_index,
+      answer: ex.answer,
+      accepted: ex.accepted,
+      starter_code: ex.starter_code,
+      solution: ex.solution,
+      explanation: ex.explanation,
+      reference_solution: ex.reference_solution,
+      rubric: ex.rubric
+    };
+    var q = document.createElement("div");
+    q.className = "md";
+    q.innerHTML = md(step.question);
+    box.appendChild(q);
+    var les = { id: "live", title: "AI 实时出题", steps: [step] };
+    renderExerciseWidget(box, les, step, 0, { mode: "live", live: true });
+    highlightScope(box);
+  }
+
+  function appendChat(msg, who) {
+    var list = document.getElementById("chat-list");
+    if (!list) return;
+    var b = document.createElement("div");
+    b.className = "chat-bubble " + who;
+    b.textContent = msg;
+    list.appendChild(b);
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function sendChat() {
+    if (!LIVE) return;
+    var input = document.getElementById("chat-input");
+    if (!input) return;
+    var q = input.value.trim();
+    if (!q) return;
+    input.value = "";
+    appendChat(q, "user");
+    liveHistory.push({ role: "user", content: q });
+    if (liveHistory.length > 10) liveHistory = liveHistory.slice(-10);
+    var sendBtn = document.getElementById("btn-chat-send");
+    if (sendBtn) sendBtn.disabled = true;
+    var list = document.getElementById("chat-list");
+    var loading = document.createElement("div");
+    loading.className = "chat-bubble assistant loading";
+    loading.textContent = "思考中…";
+    list.appendChild(loading);
+    list.scrollTop = list.scrollHeight;
+    apiPost("/api/ask", {
+      question: q,
+      lesson_id: liveLessonId,
+      history: liveHistory
+    }, function (res) {
+      if (sendBtn) sendBtn.disabled = false;
+      if (loading.parentNode) loading.parentNode.removeChild(loading);
+      if (res.error) return;
+      appendChat(res.answer || "", "assistant");
+      liveHistory.push({ role: "assistant", content: res.answer || "" });
+      if (liveHistory.length > 10) liveHistory = liveHistory.slice(-10);
+    });
+  }
+
+  function initLive() {
+    if (!LIVE) return;
+    var fab = document.createElement("button");
+    fab.type = "button";
+    fab.className = "fab";
+    fab.textContent = "AI 助教";
+    fab.addEventListener("click", openDrawer);
+    document.body.appendChild(fab);
+
+    var scrim = document.createElement("div");
+    scrim.className = "drawer-scrim hidden";
+    scrim.addEventListener("click", closeDrawer);
+    document.body.appendChild(scrim);
+
+    var drawer = document.createElement("aside");
+    drawer.className = "drawer hidden";
+    drawer.setAttribute("role", "dialog");
+    drawer.setAttribute("aria-label", "AI 助教");
+    drawer.innerHTML =
+      '<div class="drawer-head">' +
+        '<div class="drawer-title">AI 助教</div>' +
+        '<button type="button" class="btn ghost" id="drawer-close">关闭</button>' +
+      '</div>' +
+      '<div class="drawer-body">' +
+        '<div class="live-section">' +
+          '<div class="live-section-title">实时出题</div>' +
+          '<div class="chips" id="live-chips">' +
+            '<button type="button" class="chip" data-diff="easy">简单</button>' +
+            '<button type="button" class="chip active" data-diff="medium">中等</button>' +
+            '<button type="button" class="chip" data-diff="hard">难</button>' +
+          '</div>' +
+          '<div class="live-ask-row">' +
+            '<button type="button" class="btn primary" id="btn-ask-exercise">出题</button>' +
+            '<button type="button" class="btn tonal hidden" id="btn-regenerate">换一题</button>' +
+          '</div>' +
+          '<div class="progress hidden" id="live-progress"></div>' +
+          '<div class="live-ex" id="live-ex"></div>' +
+        '</div>' +
+        '<div class="live-section">' +
+          '<div class="live-section-title">答疑</div>' +
+          '<div class="chat-list" id="chat-list"></div>' +
+          '<div class="chat-input-row">' +
+            '<input type="text" class="chat-input" id="chat-input" placeholder="输入你的问题…" autocomplete="off">' +
+            '<button type="button" class="btn primary" id="btn-chat-send">发送</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(drawer);
+
+    document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+    var chips = drawer.querySelectorAll(".chip");
+    var ci;
+    for (ci = 0; ci < chips.length; ci++) {
+      (function (chip) {
+        chip.addEventListener("click", function () {
+          liveDifficulty = chip.getAttribute("data-diff") || "medium";
+          var all = drawer.querySelectorAll(".chip");
+          var j;
+          for (j = 0; j < all.length; j++) {
+            all[j].classList.toggle("active", all[j] === chip);
+          }
+        });
+      })(chips[ci]);
+    }
+    document.getElementById("btn-ask-exercise").addEventListener("click", askExercise);
+    document.getElementById("btn-regenerate").addEventListener("click", askExercise);
+    document.getElementById("btn-chat-send").addEventListener("click", sendChat);
+    document.getElementById("chat-input").addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        sendChat();
+      }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") closeDrawer();
+    });
+  }
+
+  window.addEventListener("hashchange", render);
+  initLive();
+  render();
+})();
+</script>
+<!-- 内置第三方库：marked.js v12.0.2（MIT License）、highlight.js v11.9.0（BSD-3-Clause，含 github-dark 主题样式）。完整许可文本见 THIRD_PARTY_LICENSES.txt。 -->
+</body>
+</html>
