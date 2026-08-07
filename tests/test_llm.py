@@ -11,6 +11,7 @@ from nnjwb.llm import (
     LLMError,
     MISSING_KEY_MESSAGE,
     chat,
+    list_models,
     resolve_config,
 )
 
@@ -169,3 +170,65 @@ def test_resolve_config_precedence(monkeypatch):
     monkeypatch.setenv("NNJWB_MODEL", "nnjwb-model")
     assert resolve_config()[2] == "nnjwb-model"
     assert resolve_config(model="cli-model")[2] == "cli-model"
+
+
+# ---------------------------------------------------------------- list_models
+
+
+def _models_ok():
+    return httpx.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"}],
+        },
+    )
+
+
+def test_list_models_success():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("Authorization")
+        return _models_ok()
+
+    out = list_models("http://x/v1", "k", transport=httpx.MockTransport(handler))
+    assert seen["url"] == "http://x/v1/models"
+    assert seen["auth"] == "Bearer k"
+    # 排序后的 id 列表
+    assert out == ["deepseek-chat", "deepseek-reasoner"]
+
+
+def test_list_models_unauthorized_raises():
+    transport = httpx.MockTransport(lambda request: httpx.Response(401, text="bad key"))
+    with pytest.raises(LLMError, match="401") as exc:
+        list_models("http://x/v1", "k", transport=transport)
+    assert "bad key" in str(exc.value)
+
+
+def test_list_models_empty_data_raises():
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"object": "list", "data": []})
+    )
+    with pytest.raises(LLMError, match="模型列表为空"):
+        list_models("http://x/v1", "k", transport=transport)
+
+
+def test_list_models_missing_key_raises():
+    with pytest.raises(LLMError, match="设置 NNJWB_API_KEY"):
+        list_models("http://x/v1", "")
+
+
+def test_list_models_network_error_raises():
+    def handler(request):
+        raise httpx.ConnectError("connection refused")
+
+    with pytest.raises(LLMError, match="无法连接模型服务"):
+        list_models("http://x/v1", "k", transport=httpx.MockTransport(handler))
+
+
+def test_list_models_non_json_body_raises():
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text="<html>"))
+    with pytest.raises(LLMError, match="无法解析"):
+        list_models("http://x/v1", "k", transport=transport)

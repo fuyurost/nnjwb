@@ -15,7 +15,7 @@ import questionary
 from .cli import _load_existing_curriculum, generate_and_render, run_serve
 from .corpus import CorpusError, load_corpus
 from .curriculum import CurriculumError
-from .llm import LLMError, chat, resolve_config
+from .llm import LLMError, chat, list_models, resolve_config
 from .review import review_curriculum
 from .template import render
 
@@ -114,14 +114,28 @@ def _ask_corpus(prompter: Prompter) -> str | None:
         default = ""
 
 
-def _ask_model(prompter: Prompter) -> str | None:
-    choice = prompter.select(
-        "请选择模型：",
-        [MODEL_DEEPSEEK, MODEL_GPT, MODEL_CUSTOM],
-        default=MODEL_DEEPSEEK,
-    )
+def _ask_model(prompter: Prompter, base_url: str, api_key: str) -> str | None:
+    """模型选择：有 key 时优先从接口拉取，失败或无 key 时回退到内置列表。"""
+    fetched: list[str] = []
+    if api_key:
+        try:
+            fetched = list_models(base_url, api_key)
+        except LLMError as exc:
+            print(f"模型列表拉取失败: {exc}")
+    if fetched:
+        print(f"已从接口拉取 {len(fetched)} 个模型")
+        choices = [*fetched, MODEL_CUSTOM]
+        default = os.environ.get("NNJWB_MODEL")
+        if default not in fetched:
+            default = fetched[0]
+        custom_default = "deepseek-chat"
+    else:
+        choices = [MODEL_DEEPSEEK, MODEL_GPT, MODEL_CUSTOM]
+        default = MODEL_DEEPSEEK
+        custom_default = ""
+    choice = prompter.select("请选择模型：", choices, default=default)
     if choice == MODEL_CUSTOM:
-        name = prompter.text("模型名称：")
+        name = prompter.text("模型名称：", default=custom_default)
         return name or None
     return choice or None
 
@@ -193,11 +207,11 @@ def _build_flow(prompter: Prompter, out: Path, host: str) -> None:
         return
     site = units[0].site if units else ""
     title = prompter.text("课程标题：", default=site)
-    model_name = _ask_model(prompter)
-    if model_name is None:
-        return
     base = _ask_base_url(prompter)
     key = _ask_api_key(prompter)
+    model_name = _ask_model(prompter, base, key)
+    if model_name is None:
+        return
     if not key:
         print(MISSING_KEY_WARNING)
     opts = _build_opts(title)
@@ -239,11 +253,11 @@ def _serve_flow(prompter: Prompter, out: Path, host: str) -> None:
     except CorpusError as exc:
         print(str(exc))
         return
-    model_name = _ask_model(prompter)
-    if model_name is None:
-        return
     base = _ask_base_url(prompter)
     key = _ask_api_key(prompter)
+    model_name = _ask_model(prompter, base, key)
+    if model_name is None:
+        return
     port = _ask_port(prompter)
     if port is None:
         return

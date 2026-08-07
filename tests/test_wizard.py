@@ -52,15 +52,16 @@ def test_build_flow(fixtures_dir, tmp_path, monkeypatch, capsys):
         return _fake_json()
 
     monkeypatch.setattr("nnjwb.wizard.chat", fake_chat)
+    monkeypatch.setattr("nnjwb.wizard.list_models", lambda base_url, api_key: [])
     out_dir = tmp_path / "out"
     prompter = FakePrompter(
         [
             MODE_BUILD,
             str(fixtures_dir / "corpus.jsonl"),
             "测试课程",
-            "deepseek-chat",
             FAKE_BASE,
             "test-key",
+            "deepseek-chat",
             False,  # 是否现在审阅大纲？
             False,  # 是否现在启动实时教学环境？
             MODE_EXIT,
@@ -69,20 +70,20 @@ def test_build_flow(fixtures_dir, tmp_path, monkeypatch, capsys):
     wz.run_wizard(prompter, out=out_dir)
     out = capsys.readouterr().out
 
-    # 提示按顺序出现
+    # 提示按顺序出现（base/key 在模型之前，模型选择最后）
     msgs = _messages(prompter.calls)
     assert msgs[0] == "请选择模式："
     assert msgs[1] == "语料路径（corpus.jsonl / corpus.json / corpus.md）："
     assert msgs[2] == "课程标题："
-    assert msgs[3] == "请选择模型："
-    assert msgs[4] == "Base URL："
-    assert msgs[5] == "API Key（留空则使用环境变量）："
+    assert msgs[3] == "Base URL："
+    assert msgs[4] == "API Key（留空则使用环境变量）："
+    assert msgs[5] == "请选择模型："
     assert msgs[6] == "是否现在审阅大纲？"
     assert msgs[7] == "是否现在启动实时教学环境（localhost）？"
     # 标题默认值来自语料 site
     assert prompter.calls[2][2] == "示例Python站"
-    # 模型选择默认 deepseek-chat
-    assert prompter.calls[3][3] == "deepseek-chat"
+    # 模型选择默认 deepseek-chat（拉取为空 → 内置列表）
+    assert prompter.calls[5][3] == "deepseek-chat"
 
     # 生成进度与摘要
     assert "正在生成课程大纲（约 10-30 秒）…" in out
@@ -107,6 +108,7 @@ def test_build_invalid_corpus_reasks(fixtures_dir, tmp_path, monkeypatch, capsys
         return _fake_json()
 
     monkeypatch.setattr("nnjwb.wizard.chat", fake_chat)
+    monkeypatch.setattr("nnjwb.wizard.list_models", lambda base_url, api_key: [])
     out_dir = tmp_path / "out"
     prompter = FakePrompter(
         [
@@ -114,9 +116,9 @@ def test_build_invalid_corpus_reasks(fixtures_dir, tmp_path, monkeypatch, capsys
             "bogus_path",  # 第一个答案无效 → 报错重问
             str(fixtures_dir / "corpus.jsonl"),
             "测试课程",
-            "deepseek-chat",
             FAKE_BASE,
             "test-key",
+            "deepseek-chat",
             False,
             False,
             MODE_EXIT,
@@ -140,9 +142,9 @@ def test_build_missing_key_warns(fixtures_dir, tmp_path, monkeypatch, capsys):
             MODE_BUILD,
             str(fixtures_dir / "corpus.jsonl"),
             "测试课程",
-            "deepseek-chat",
             FAKE_BASE,
             "",  # 空 key
+            "deepseek-chat",
             False,
             False,
             MODE_EXIT,
@@ -160,6 +162,7 @@ def test_build_review_serve_chain(fixtures_dir, tmp_path, monkeypatch, capsys):
         return _fake_json()
 
     monkeypatch.setattr("nnjwb.wizard.chat", fake_chat)
+    monkeypatch.setattr("nnjwb.wizard.list_models", lambda base_url, api_key: [])
 
     def boom(*args, **kwargs):
         raise AssertionError("serve 复用已有课程时不应调用 chat")
@@ -188,9 +191,9 @@ def test_build_review_serve_chain(fixtures_dir, tmp_path, monkeypatch, capsys):
             MODE_BUILD,
             str(fixtures_dir / "corpus.jsonl"),
             "测试课程",
-            "deepseek-chat",
             FAKE_BASE,
             "test-key",
+            "deepseek-chat",
             True,   # 是否现在审阅大纲？ → 进入 review（fake）
             True,   # 是否现在启动实时教学环境？ → serve（复用审阅后的课程）
             MODE_EXIT,
@@ -223,9 +226,9 @@ def test_serve_flow_reuses_existing_curriculum(fixtures_dir, tmp_path, monkeypat
         [
             MODE_SERVE,
             str(fixtures_dir / "corpus.jsonl"),
-            "deepseek-chat",
             FAKE_BASE,
             "",    # 空 key：复用路径不需要生成 → 不应出现缺 key 警告
+            "deepseek-chat",
             "0",   # 端口
             False,  # 重新生成课程？→ 复用
             MODE_EXIT,
@@ -243,6 +246,7 @@ def test_serve_flow_regenerate_calls_chat(fixtures_dir, tmp_path, monkeypatch, c
 
     # serve 生成路径走 cli.run_serve 内部的 chat 调用器
     monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    monkeypatch.setattr("nnjwb.wizard.list_models", lambda base_url, api_key: [])
     monkeypatch.setattr("http.server.ThreadingHTTPServer.serve_forever", lambda self: None)
 
     out_dir = tmp_path / "out"
@@ -250,9 +254,9 @@ def test_serve_flow_regenerate_calls_chat(fixtures_dir, tmp_path, monkeypatch, c
         [
             MODE_SERVE,
             str(fixtures_dir / "corpus.jsonl"),
-            "deepseek-chat",
             FAKE_BASE,
             "test-key",
+            "deepseek-chat",
             "0",
             True,  # 重新生成课程？→ 走 LLM 生成
             MODE_EXIT,
@@ -288,3 +292,137 @@ def test_ask_corpus_tip_not_repeated_on_retry(tmp_path, capsys):
     assert wz._ask_corpus(prompter) == str(corpus)
     out = capsys.readouterr().out
     assert out.count("提示：如需把文档提取为语料") == 1
+
+
+# ---------------------------------------------------------------- 模型自动拉取
+
+
+def test_ask_model_fetch_success(monkeypatch, capsys):
+    def fake_list_models(base_url, api_key):
+        assert base_url == FAKE_BASE
+        assert api_key == "test-key"
+        return ["alpha-model", "beta-model"]
+
+    monkeypatch.setattr("nnjwb.wizard.list_models", fake_list_models)
+    prompter = FakePrompter(["alpha-model"])
+    chosen = wz._ask_model(prompter, FAKE_BASE, "test-key")
+    assert chosen == "alpha-model"
+    out = capsys.readouterr().out
+    assert "已从接口拉取 2 个模型" in out
+    # select 使用拉取列表 + 自定义…
+    select_call = prompter.calls[0]
+    assert select_call[0] == "select"
+    assert select_call[2] == ["alpha-model", "beta-model", wz.MODEL_CUSTOM]
+    # 默认标记第一个模型
+    assert select_call[3] == "alpha-model"
+
+
+def test_ask_model_fetch_success_default_from_env(monkeypatch, capsys):
+    monkeypatch.setenv("NNJWB_MODEL", "beta-model")
+    monkeypatch.setattr(
+        "nnjwb.wizard.list_models", lambda base_url, api_key: ["alpha-model", "beta-model"]
+    )
+    prompter = FakePrompter(["beta-model"])
+    assert wz._ask_model(prompter, FAKE_BASE, "test-key") == "beta-model"
+    # 命中 NNJWB_MODEL 时以其为默认
+    assert prompter.calls[0][3] == "beta-model"
+
+
+def test_ask_model_fetch_success_custom(monkeypatch, capsys):
+    monkeypatch.setattr("nnjwb.wizard.list_models", lambda base_url, api_key: ["alpha-model"])
+    prompter = FakePrompter([wz.MODEL_CUSTOM, "my-model"])
+    chosen = wz._ask_model(prompter, FAKE_BASE, "test-key")
+    assert chosen == "my-model"
+    # 自定义文本提问带 deepseek-chat 默认值
+    assert prompter.calls[1] == ("text", "模型名称：", "deepseek-chat", False)
+
+
+def test_ask_model_fetch_failure_falls_back(monkeypatch, capsys):
+    def boom(base_url, api_key):
+        raise wz.LLMError("接口 500")
+
+    monkeypatch.setattr("nnjwb.wizard.list_models", boom)
+    prompter = FakePrompter(["gpt-4o-mini"])
+    chosen = wz._ask_model(prompter, FAKE_BASE, "test-key")
+    assert chosen == "gpt-4o-mini"
+    out = capsys.readouterr().out
+    assert "模型列表拉取失败: 接口 500" in out
+    # 回退到内置列表
+    select_call = prompter.calls[0]
+    assert select_call[2] == [wz.MODEL_DEEPSEEK, wz.MODEL_GPT, wz.MODEL_CUSTOM]
+    assert select_call[3] == wz.MODEL_DEEPSEEK
+
+
+def test_ask_model_no_key_skips_fetch(monkeypatch):
+    calls = []
+
+    def spy(base_url, api_key):
+        calls.append((base_url, api_key))
+        return ["alpha-model"]
+
+    monkeypatch.setattr("nnjwb.wizard.list_models", spy)
+    prompter = FakePrompter(["deepseek-chat"])
+    chosen = wz._ask_model(prompter, FAKE_BASE, "")
+    assert chosen == "deepseek-chat"
+    assert calls == []  # 无 key 时不调用 list_models
+    # 直接走内置列表
+    assert prompter.calls[0][2] == [wz.MODEL_DEEPSEEK, wz.MODEL_GPT, wz.MODEL_CUSTOM]
+
+
+def test_build_flow_fetched_model_used(fixtures_dir, tmp_path, monkeypatch, capsys):
+    def fake_chat(messages, **kwargs):
+        return _fake_json()
+
+    monkeypatch.setattr("nnjwb.wizard.chat", fake_chat)
+    monkeypatch.setattr(
+        "nnjwb.wizard.list_models",
+        lambda base_url, api_key: ["alpha-model", "beta-model"],
+    )
+    prompter = FakePrompter(
+        [
+            MODE_BUILD,
+            str(fixtures_dir / "corpus.jsonl"),
+            "测试课程",
+            FAKE_BASE,
+            "test-key",
+            "beta-model",  # 从拉取列表选择
+            False,
+            False,
+            MODE_EXIT,
+        ]
+    )
+    out_dir = tmp_path / "out"
+    wz.run_wizard(prompter, out=out_dir)
+    out = capsys.readouterr().out
+    assert "已从接口拉取 2 个模型" in out
+    assert f"已生成: {out_dir}/index.html" in out
+    # 模型 select 的 choices 来自接口
+    select_call = next(c for c in prompter.calls if c[0] == "select" and c[1] == "请选择模型：")
+    assert select_call[2] == ["alpha-model", "beta-model", wz.MODEL_CUSTOM]
+
+
+def test_build_flow_base_and_key_prompted_before_model(fixtures_dir, tmp_path, monkeypatch, capsys):
+    def fake_chat(messages, **kwargs):
+        return _fake_json()
+
+    monkeypatch.setattr("nnjwb.wizard.chat", fake_chat)
+    monkeypatch.setattr("nnjwb.wizard.list_models", lambda base_url, api_key: [])
+    prompter = FakePrompter(
+        [
+            MODE_BUILD,
+            str(fixtures_dir / "corpus.jsonl"),
+            "测试课程",
+            FAKE_BASE,
+            "test-key",
+            "deepseek-chat",
+            False,
+            False,
+            MODE_EXIT,
+        ]
+    )
+    wz.run_wizard(prompter, out=tmp_path / "out")
+    msgs = _messages(prompter.calls)
+    base_idx = msgs.index("Base URL：")
+    key_idx = msgs.index("API Key（留空则使用环境变量）：")
+    model_idx = msgs.index("请选择模型：")
+    assert base_idx < key_idx < model_idx

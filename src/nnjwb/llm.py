@@ -53,6 +53,41 @@ def _extract_content(resp: httpx.Response) -> str | None:
     return (choices[0].get("message") or {}).get("content")
 
 
+def list_models(
+    base_url: str,
+    api_key: str,
+    transport: httpx.BaseTransport | None = None,
+    timeout: float = 15.0,
+) -> list[str]:
+    """拉取 OpenAI 兼容接口的模型列表（GET /models），返回排序后的模型 id。"""
+    if not api_key:
+        raise LLMError(MISSING_KEY_MESSAGE)
+    if base_url:
+        url = f"{base_url.rstrip('/')}/models"
+    else:
+        url = f"{DEFAULT_BASE_URL}/models"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    try:
+        with httpx.Client(timeout=timeout, transport=transport) as client:
+            resp = client.get(url, headers=headers)
+    except httpx.HTTPError:
+        raise LLMError("无法连接模型服务，请检查 Base URL 与网络") from None
+    if resp.status_code >= 400:
+        raise LLMError(f"模型接口返回 {resp.status_code}: {resp.text[:500]}")
+    try:
+        data = resp.json()
+    except ValueError:
+        raise LLMError("模型接口返回了无法解析的内容") from None
+    models = sorted(
+        str(item.get("id"))
+        for item in (data.get("data") or [])
+        if isinstance(item, dict) and item.get("id")
+    )
+    if not models:
+        raise LLMError("模型列表为空")
+    return models
+
+
 def chat(
     messages: list[dict],
     *,

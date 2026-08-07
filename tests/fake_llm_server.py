@@ -185,7 +185,21 @@ def _system_content(data) -> str:
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/__stats":
+        # 兼容无 /v1 与带 /v1 的 base_url（POST 路由按 /v1/chat/completions）。
+        if self.path in ("/models", "/v1/models"):
+            body = json.dumps(
+                {
+                    "object": "list",
+                    "data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"}],
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/__stats":
             body = json.dumps(_stats, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
