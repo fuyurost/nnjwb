@@ -191,7 +191,7 @@ FAKE_CHECK_RESULT = {
 
 # 答疑端点返回纯文本（不包 JSON）；含 markdown 以验证前端渲染（加粗 / 链接）。
 FAKE_ASK_ANSWER = (
-    "变量是给对象的**名字**，用 `=` 赋值：`x = 1`。\n\n"
+    "变量是给对象起的**名字**，用 `=` 赋值：`x = 1`。\n\n"
     "详细说明见[示例文档](https://example.org/basics)。"
 )
 
