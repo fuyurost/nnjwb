@@ -1,16 +1,34 @@
-"""cli.py：build 全流程、缺 key、--dump-prompt、--from-curriculum、serve、--version、clamp。"""
+"""cli.py：build 全流程、缺 key、--dump-prompt、--from-curriculum、serve、--version、clamp、dev。"""
 
 import json
 import socket
 
+import pytest
 from typer.testing import CliRunner
 
+from conftest import FakePrompter
 from fake_llm_server import FAKE_CURRICULUM
-from nnjwb import __version__
-from nnjwb.cli import app
+from nnjwb import __version__, config
+from nnjwb.cli import (
+    DEV_MENU_CLEAR_DATA,
+    DEV_MENU_CLEAR_KEY,
+    DEV_MENU_CLEAN_OUT,
+    DEV_MENU_CONFIG_PATH,
+    DEV_MENU_EXIT,
+    DEV_MENU_VIEW,
+    DEV_MENU_ZONES,
+    _dev_menu,
+    app,
+)
 from nnjwb.llm import MISSING_KEY_MESSAGE
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_config_dir(tmp_path, monkeypatch):
+    """隔离本机配置，避免测试写入真实 ~/.nnjwb。"""
+    monkeypatch.setenv("NNJWB_CONFIG_DIR", str(tmp_path / "nnjwb-cfg"))
 
 
 def curriculum_json():
@@ -314,3 +332,126 @@ def test_review_in_help():
     result = runner.invoke(app, ["review", "--help"])
     assert result.exit_code == 0
     assert "--curriculum" in result.output
+
+
+# ---------------------------------------------------------------- 开发者模式
+
+
+def test_dev_help():
+    result = runner.invoke(app, ["dev", "--help"])
+    assert result.exit_code == 0
+    assert "开发者模式" in result.output
+
+
+def test_dev_view_config_masks_key(capsys):
+    config.set_api_key("sk-abcdefghij")
+    _dev_menu(FakePrompter([DEV_MENU_VIEW, DEV_MENU_EXIT]))
+    out = capsys.readouterr().out
+    assert "API Key: sk-a…ghij" in out  # 打码显示，不露完整 key
+    assert "sk-abcdefghij" not in out
+    assert "配置文件" in out
+
+
+def test_dev_clear_api_key(capsys):
+    config.set_api_key("sk-abcdefghij")
+    _dev_menu(FakePrompter([DEV_MENU_CLEAR_KEY, True, DEV_MENU_EXIT]))
+    out = capsys.readouterr().out
+    assert "已清空本机 API Key" in out
+    assert config.get_api_key() == ""
+
+
+def test_dev_clear_api_key_declined_keeps_key(capsys):
+    config.set_api_key("sk-abcdefghij")
+    _dev_menu(FakePrompter([DEV_MENU_CLEAR_KEY, False, DEV_MENU_EXIT]))
+    assert config.get_api_key() == "sk-abcdefghij"
+
+
+def test_dev_manage_zones_removes_registration(tmp_path, capsys):
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "index.html").write_text("x", encoding="utf-8")
+    config.add_zone(name="示例站", title="示例站", out_dir=str(out_dir), corpus="c.jsonl")
+    label = f"1. 示例站（{out_dir}）"
+    _dev_menu(FakePrompter([DEV_MENU_ZONES, label, True, DEV_MENU_EXIT]))
+    out = capsys.readouterr().out
+    assert "已删除注册" in out
+    assert config.list_zones() == []
+    assert (out_dir / "index.html").exists()  # 只删注册，不删文件
+
+
+def test_dev_manage_zones_empty(capsys):
+    _dev_menu(FakePrompter([DEV_MENU_ZONES, DEV_MENU_EXIT]))
+    assert "暂无学习区" in capsys.readouterr().out
+
+
+def test_dev_clean_output_dirs(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "out-real"
+    target.mkdir()
+    (target / "index.html").write_text("x", encoding="utf-8")
+    (tmp_path / "keep.txt").write_text("keep", encoding="utf-8")
+    _dev_menu(FakePrompter([DEV_MENU_CLEAN_OUT, "1", True, DEV_MENU_EXIT]))
+    out = capsys.readouterr().out
+    assert "out-real" in out
+    assert "已删除" in out
+    assert not target.exists()
+    assert (tmp_path / "keep.txt").exists()  # 绝不误删其他文件
+
+
+def test_dev_clean_output_dirs_none_found(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    _dev_menu(FakePrompter([DEV_MENU_CLEAN_OUT, DEV_MENU_EXIT]))
+    assert "未找到以 out 开头的输出目录" in capsys.readouterr().out
+
+
+def test_dev_clean_output_dirs_skips_confirm_declined(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "out-xss"
+    target.mkdir()
+    _dev_menu(FakePrompter([DEV_MENU_CLEAN_OUT, "1", False, DEV_MENU_EXIT]))
+    assert "已取消" in capsys.readouterr().out
+    assert target.exists()
+
+
+def test_dev_clear_learning_data(tmp_path, capsys):
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "error-book.json").write_text("{}", encoding="utf-8")
+    (out_dir / "sessions").mkdir()
+    (out_dir / "sessions" / "s1.json").write_text("{}", encoding="utf-8")
+    (out_dir / "curriculum.json").write_text("{}", encoding="utf-8")
+    config.add_zone(name="站", title="站", out_dir=str(out_dir), corpus="c.jsonl")
+    _dev_menu(FakePrompter([DEV_MENU_CLEAR_DATA, True, DEV_MENU_EXIT]))
+    out = capsys.readouterr().out
+    assert "已清空学习数据" in out
+    assert not (out_dir / "error-book.json").exists()
+    assert not (out_dir / "sessions").exists()
+    assert (out_dir / "curriculum.json").exists()  # 课程文件不受影响
+
+
+def test_dev_clear_learning_data_none_found(tmp_path, capsys):
+    _dev_menu(FakePrompter([DEV_MENU_CLEAR_DATA, DEV_MENU_EXIT]))
+    assert "未找到学习数据" in capsys.readouterr().out
+
+
+def test_dev_print_config_path(capsys):
+    _dev_menu(FakePrompter([DEV_MENU_CONFIG_PATH, DEV_MENU_EXIT]))
+    assert str(config.config_path()) in capsys.readouterr().out
+
+
+def test_build_registers_zone(fixtures_dir, tmp_path, monkeypatch):
+    def fake_chat(messages, **kwargs):
+        return curriculum_json()
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    out_dir = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        ["build", str(fixtures_dir / "corpus.jsonl"), "--out", str(out_dir), "--title", "CLI课程"],
+    )
+    assert result.exit_code == 0, _streams(result)
+    zones = config.list_zones()
+    assert len(zones) == 1
+    assert zones[0]["out_dir"] == str(out_dir)
+    assert zones[0]["title"] == "CLI课程"
+    assert zones[0]["corpus"] == str(fixtures_dir / "corpus.jsonl")

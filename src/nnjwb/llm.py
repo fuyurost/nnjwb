@@ -26,8 +26,20 @@ def resolve_config(
     base_url: str | None = None,
     model: str | None = None,
 ) -> tuple[str | None, str, str]:
-    """配置优先级：CLI 参数 > NNJWB_* 环境变量 > OPENAI_* 环境变量 > 默认值。"""
-    key = api_key or os.environ.get("NNJWB_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    """配置优先级：CLI 参数 > NNJWB_* 环境变量 > OPENAI_* 环境变量 > 本机配置 > 默认值。
+
+    base_url / model 只取 CLI 参数与环境变量（本机配置不存这两项）。
+    本机配置（``~/.nnjwb/config.json``）只作为 API Key 的最后兜底。
+    """
+    key = (
+        api_key
+        or os.environ.get("NNJWB_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+    )
+    if not key:
+        from . import config  # 懒导入，避免模块级循环依赖
+
+        key = config.get_api_key() or None
     base = (
         base_url
         or os.environ.get("NNJWB_BASE_URL")

@@ -12,7 +12,8 @@ from pathlib import Path
 
 import questionary
 
-from .cli import _load_existing_curriculum, generate_and_render, run_serve
+from .cli import _load_existing_curriculum, _register_zone, generate_and_render, run_serve
+from . import config
 from .corpus import CorpusError, load_corpus
 from .curriculum import CurriculumError
 from .llm import LLMError, chat, list_models, resolve_config
@@ -24,6 +25,7 @@ BANNER = "nnjwb 交互向导 — 把 oh-my-wikibro 语料变成交互式教学�
 MODE_BUILD = "生成静态站（build）"
 MODE_SERVE = "启动实时教学环境（serve）"
 MODE_REVIEW = "审阅或修改已有大纲（review）"
+MODE_OPEN_ZONE = "打开已有学习区"
 MODE_EXIT = "退出"
 
 MODEL_DEEPSEEK = "deepseek-chat"
@@ -151,8 +153,24 @@ def _ask_base_url(prompter: Prompter) -> str:
 
 
 def _ask_api_key(prompter: Prompter) -> str:
-    default = os.environ.get("NNJWB_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-    return prompter.text("API Key（留空则使用环境变量）：", default=default, secret=True)
+    saved = config.get_api_key()
+    env_key = os.environ.get("NNJWB_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
+    default = env_key or saved or ""
+    if saved:
+        message = "API Key（本机已保存，直接回车使用）："
+    else:
+        message = "API Key（留空则使用环境变量）："
+    value = prompter.text(message, default=default, secret=True)
+    if not value:
+        # 留空：已保存的 key 直接沿用（questionary 回车会带默认值，这里兜底）。
+        return saved
+    if value != saved:
+        if prompter.confirm(
+            "保存 API Key 到本机（仅此设备；配置文件在用户目录，已限制访问权限）？",
+            default=True,
+        ):
+            config.set_api_key(value)
+    return value
 
 
 def _ask_port(prompter: Prompter) -> int | None:
@@ -235,9 +253,14 @@ def _build_flow(prompter: Prompter, out: Path, host: str) -> None:
         if updated is not None:
             curriculum = updated
             render(curriculum, out)
+    # 生成/渲染成功后注册学习区，使其出现在“打开已有学习区”中。
+    _register_zone(out, title, corpus_input)
     if prompter.confirm("是否现在启动实时教学环境（localhost）？", default=False):
         try:
-            run_serve(units, opts, key, base, model_name, None, False, out, host, SERVE_PORT)
+            run_serve(
+                units, opts, key, base, model_name, None, False, out, host, SERVE_PORT,
+                corpus=corpus_input,
+            )
         except (CorpusError, CurriculumError, LLMError, ValueError, OSError) as exc:
             print(str(exc))
     else:
@@ -265,7 +288,68 @@ def _serve_flow(prompter: Prompter, out: Path, host: str) -> None:
     if not key and (rebuild or not (Path(out) / "curriculum.json").exists()):
         print(MISSING_KEY_WARNING)
     try:
-        run_serve(units, _build_opts(""), key, base, model_name, None, rebuild, out, host, port)
+        run_serve(
+            units, _build_opts(""), key, base, model_name, None, rebuild, out, host, port,
+            corpus=corpus_input,
+        )
+    except (CorpusError, CurriculumError, LLMError, ValueError, OSError) as exc:
+        print(str(exc))
+
+
+def _open_zone_flow(prompter: Prompter, out: Path, host: str) -> None:
+    """打开已有学习区：选择 → 打开（serve，复用已有课程）/ 删除注册 / 返回。"""
+    zones = config.list_zones()
+    if not zones:
+        print("暂无已注册的学习区")
+        return
+    labels = [
+        f"{z.get('title') or z.get('name')}（{z['out_dir']}，上次 {z['last_opened_at']}）"
+        for z in zones
+    ]
+    choice = prompter.select("请选择学习区：", labels)
+    if not choice or choice not in labels:
+        return
+    idx = labels.index(choice)
+    zone = zones[idx]
+    action = prompter.select(
+        f"学习区：{choice}",
+        ["打开（启动实时教学环境）", "删除该学习区", "返回"],
+        default="打开（启动实时教学环境）",
+    )
+    if action == "删除该学习区":
+        if prompter.confirm(
+            f"删除学习区注册「{zone.get('title') or zone.get('name')}」？（仅删除注册，不会删除任何文件）",
+            default=False,
+        ):
+            config.remove_zone(zone["out_dir"])
+            print("已删除学习区注册")
+        return
+    if action != "打开（启动实时教学环境）":
+        return
+    # 打开 = 用注册信息走 serve：语料缺失时重新询问；复用已有 curriculum.json。
+    corpus_input = zone.get("corpus") or ""
+    if not Path(corpus_input).exists():
+        print(f"语料文件不存在: {corpus_input}")
+        corpus_input = _ask_corpus(prompter)
+        if corpus_input is None:
+            return
+    try:
+        units = load_corpus(corpus_input)
+    except CorpusError as exc:
+        print(str(exc))
+        return
+    base = _ask_base_url(prompter)
+    key = _ask_api_key(prompter)
+    model_name = _ask_model(prompter, base, key)
+    if model_name is None:
+        return
+    port = _ask_port(prompter)
+    if port is None:
+        return
+    zone_out = Path(zone["out_dir"])
+    config.touch_zone(zone["out_dir"])
+    try:
+        run_serve(units, _build_opts(""), key, base, model_name, None, False, zone_out, host, port)
     except (CorpusError, CurriculumError, LLMError, ValueError, OSError) as exc:
         print(str(exc))
 
@@ -322,11 +406,18 @@ def run_wizard(
     out: Path = OUT_DIR,
     host: str = SERVE_HOST,
 ) -> None:
-    """顶层交互流：模式选择 → build / serve / review / 退出。"""
+    """顶层交互流：模式选择 → 打开学习区 / build / serve / review / 退出。"""
     print(BANNER)
     while True:
-        mode = prompter.select("请选择模式：", [MODE_BUILD, MODE_SERVE, MODE_REVIEW, MODE_EXIT])
-        if mode == MODE_BUILD:
+        zones = config.list_zones()
+        if zones:
+            choices = [f"{MODE_OPEN_ZONE}（{len(zones)}）", MODE_BUILD, MODE_SERVE, MODE_REVIEW, MODE_EXIT]
+        else:
+            choices = [MODE_BUILD, MODE_SERVE, MODE_REVIEW, MODE_EXIT]
+        mode = prompter.select("请选择模式：", choices)
+        if mode.startswith(MODE_OPEN_ZONE):
+            _open_zone_flow(prompter, out=out, host=host)
+        elif mode == MODE_BUILD:
             _build_flow(prompter, out=out, host=host)
         elif mode == MODE_SERVE:
             _serve_flow(prompter, out=out, host=host)

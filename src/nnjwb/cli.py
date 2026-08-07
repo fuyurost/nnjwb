@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from pathlib import Path
 
 import typer
@@ -116,6 +118,7 @@ def build(
             out,
             quiet=quiet,
         )
+        _register_zone(out, title, str(corpus))
         if not quiet:
             typer.echo(f"已生成: {out}/index.html")
     except (CorpusError, LLMError, CurriculumError, ValueError, OSError) as e:
@@ -137,6 +140,20 @@ def _load_existing_curriculum(path: Path, units, opts: dict) -> dict:
         if "references" not in lesson:
             resolve_lesson_refs(lesson, units)
     return curriculum
+
+
+def _register_zone(out: Path, title: str | None, corpus: str) -> None:
+    """serve / build 成功后把学习区写入本机注册表（失败只提示，不阻断主流程）。
+
+    名称取标题；标题为空时回退到输出目录名。
+    """
+    from . import config
+
+    label = (title or "").strip() or out.name
+    try:
+        config.add_zone(name=label, title=label, out_dir=str(out), corpus=corpus)
+    except OSError as exc:
+        typer.echo(f"学习区注册失败: {exc}", err=True)
 
 
 def generate_and_render(
@@ -220,8 +237,12 @@ def run_serve(
     out: Path,
     host: str,
     port: int,
+    corpus: str | None = None,
 ) -> None:
-    """serve 核心流程：确定课程 → 渲染 → 启动服务器（测试可 patch serve_forever）。"""
+    """serve 核心流程：确定课程 → 渲染 → 启动服务器（测试可 patch serve_forever）。
+
+    ``corpus`` 非空时在服务器启动后自动注册学习区（名称取标题或输出目录名）。
+    """
     curriculum = _resolve_curriculum(units, opts, key, base, model, from_curriculum, rebuild, out)
     render(curriculum, out)
     ctx = ServerContext(
@@ -232,6 +253,8 @@ def run_serve(
     server = create_server(host, port, out, ctx)
     typer.echo(f"已启动教学环境: http://{host}:{port}/")
     typer.echo("AI 助教已就绪：答疑 / 实时出题 / 开放题批改（Ctrl+C 退出）")
+    if corpus:
+        _register_zone(out, opts.get("title"), corpus)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -282,6 +305,7 @@ def serve(
             out,
             host,
             port,
+            corpus=str(corpus),
         )
     except (CorpusError, LLMError, CurriculumError, ValueError, OSError) as e:
         typer.echo(str(e), err=True)
@@ -328,3 +352,190 @@ def review(
     except (CorpusError, CurriculumError, ValueError, OSError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------- 开发者模式
+
+DEV_MENU_VIEW = "查看当前配置（API Key 打码显示）"
+DEV_MENU_CLEAR_KEY = "清空 API Key（一键）"
+DEV_MENU_ZONES = "学习区管理（列出 / 删除注册）"
+DEV_MENU_CLEAN_OUT = "清理输出目录（确认后删除，绝不删除源码/测试）"
+DEV_MENU_CLEAR_DATA = "清空学习数据（错误本/考试会话；仅删除已存在的路径）"
+DEV_MENU_CONFIG_PATH = "打印配置文件位置"
+DEV_MENU_EXIT = "返回"
+
+
+def _mask_key(key: str) -> str:
+    """API Key 打码显示：只露出首尾 4 位；空值显示未设置。"""
+    if not key:
+        return "（未设置）"
+    if len(key) <= 8:
+        return "*" * len(key)
+    return f"{key[:4]}…{key[-4:]}"
+
+
+def _dev_view_config() -> None:
+    """打印当前配置（API Key 打码）。"""
+    from . import config
+
+    typer.echo(f"API Key: {_mask_key(config.get_api_key())}")
+    typer.echo(f"配置文件: {config.config_path()}")
+    typer.echo(f"学习区: {len(config.list_zones())} 个")
+
+
+def _dev_manage_zones(prompter) -> None:
+    """学习区管理：列出注册，选择后确认删除（不删任何文件）。"""
+    from . import config
+
+    zones = config.list_zones()
+    if not zones:
+        typer.echo("暂无学习区")
+        return
+    labels = [f"{i + 1}. {z.get('title') or z.get('name')}（{z['out_dir']}）" for i, z in enumerate(zones)]
+    labels.append("返回")
+    choice = prompter.select("学习区管理：", labels, default="返回")
+    if not choice or choice == "返回" or choice not in labels:
+        return
+    zone = zones[labels.index(choice)]
+    if prompter.confirm(
+        f"删除注册「{zone.get('title') or zone.get('name')}」（{zone['out_dir']}）？（仅删除注册，不删除任何文件）",
+        default=False,
+    ):
+        config.remove_zone(zone["out_dir"])
+        typer.echo("已删除注册")
+    else:
+        typer.echo("已取消")
+
+
+def _dir_size(path: Path) -> int:
+    """递归统计目录总字节数（跳过无法访问的文件）。"""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += (Path(root) / name).stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _fmt_size(n: int) -> str:
+    """把字节数格式化为人类可读大小。"""
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / 1024 / 1024:.1f} MB"
+
+
+def _dev_clean_output_dirs(prompter) -> None:
+    """清理当前目录下以 out 开头的输出目录（确认后删除）。"""
+    import shutil
+
+    root = Path.cwd()
+    candidates = sorted(d for d in root.iterdir() if d.is_dir() and d.name.startswith("out"))
+    if not candidates:
+        typer.echo("未找到以 out 开头的输出目录")
+        return
+    typer.echo("发现以下输出目录：")
+    for i, d in enumerate(candidates, 1):
+        typer.echo(f"  {i}. {d.name}（{_fmt_size(_dir_size(d))}）")
+    raw = prompter.text("输入要删除的序号（逗号分隔），回车跳过：")
+    picked: list[int] = []
+    for part in re.split(r"[,，\s]+", raw.strip()):
+        if part.isdigit():
+            n = int(part)
+            if 1 <= n <= len(candidates):
+                picked.append(n)
+    if not picked:
+        return
+    targets = [candidates[i - 1] for i in sorted(set(picked))]
+    for t in targets:
+        typer.echo(f"  将删除: {t.name}")
+    if not prompter.confirm(f"确定删除以上 {len(targets)} 个目录？", default=False):
+        typer.echo("已取消")
+        return
+    for t in targets:
+        try:
+            shutil.rmtree(t)
+        except OSError as exc:
+            typer.echo(f"删除失败: {t.name}（{exc}）", err=True)
+    typer.echo("已删除")
+
+
+def _dev_clear_learning_data(prompter) -> None:
+    """清空学习数据（error-book.json / sessions/，仅删除已存在的路径）。"""
+    import shutil
+
+    from . import config
+
+    targets: list[Path] = []
+    for zone in config.list_zones():
+        out = Path(zone["out_dir"])
+        for name in ("error-book.json", "sessions"):
+            p = out / name
+            if p.exists():
+                targets.append(p)
+    cfg_dir = Path(config.config_dir())
+    for name in ("error-book.json", "sessions"):
+        p = cfg_dir / name
+        if p.exists():
+            targets.append(p)
+    if not targets:
+        typer.echo("未找到学习数据")
+        return
+    for p in targets:
+        typer.echo(f"  将删除: {p}")
+    if not prompter.confirm(f"确定清空以上 {len(targets)} 项学习数据？", default=False):
+        typer.echo("已取消")
+        return
+    for p in targets:
+        try:
+            if p.is_dir():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+        except OSError as exc:
+            typer.echo(f"删除失败: {p}（{exc}）", err=True)
+    typer.echo("已清空学习数据")
+
+
+def _dev_menu(prompter) -> None:
+    """开发者模式主菜单循环。"""
+    from . import config
+
+    choices = [
+        DEV_MENU_VIEW,
+        DEV_MENU_CLEAR_KEY,
+        DEV_MENU_ZONES,
+        DEV_MENU_CLEAN_OUT,
+        DEV_MENU_CLEAR_DATA,
+        DEV_MENU_CONFIG_PATH,
+        DEV_MENU_EXIT,
+    ]
+    while True:
+        choice = prompter.select("开发者模式", choices, default=DEV_MENU_EXIT)
+        if not choice or choice == DEV_MENU_EXIT:
+            return
+        if choice == DEV_MENU_VIEW:
+            _dev_view_config()
+        elif choice == DEV_MENU_CLEAR_KEY:
+            if prompter.confirm("确定清空本机 API Key？", default=False):
+                config.clear_api_key()
+                typer.echo("已清空本机 API Key")
+        elif choice == DEV_MENU_ZONES:
+            _dev_manage_zones(prompter)
+        elif choice == DEV_MENU_CLEAN_OUT:
+            _dev_clean_output_dirs(prompter)
+        elif choice == DEV_MENU_CLEAR_DATA:
+            _dev_clear_learning_data(prompter)
+        elif choice == DEV_MENU_CONFIG_PATH:
+            typer.echo(str(config.config_path()))
+
+
+@app.command()
+def dev() -> None:
+    """开发者模式：查看/清空本机配置、管理学习区、清理输出目录与学习数据。"""
+    from .wizard import make_prompter
+
+    _dev_menu(make_prompter())
