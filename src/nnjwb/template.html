@@ -1066,7 +1066,7 @@ body.drawer-open { overflow: hidden; }
     if (LIVE && h.indexOf("#/review-code") === 0) {
       return { name: "review-code" };
     }
-    if (h.indexOf("#/review") === 0) {
+    if (h === "#/review" || h.indexOf("#/review/") === 0) {
       return { name: "review" };
     }
     if (LIVE && h.indexOf("#/exam") === 0) {
