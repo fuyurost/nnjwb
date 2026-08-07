@@ -9,6 +9,9 @@ from nnjwb.prompts import (
     EXAM_SYSTEM,
     EXERCISE_SCHEMA,
     EXERCISE_SYSTEM,
+    GRAND_EXAM_SYSTEM,
+    GRAND_REVIEW_SYSTEM,
+    INSTALL_SUGGESTION_SYSTEM,
     REVIEW_SYSTEM,
     TUTOR_SYSTEM,
     build_ask_messages,
@@ -16,6 +19,9 @@ from nnjwb.prompts import (
     build_concept_messages,
     build_exam_messages,
     build_exercise_messages,
+    build_grand_exam_messages,
+    build_grand_review_messages,
+    build_install_suggestion_messages,
     build_messages,
     build_review_messages,
     build_variant_messages,
@@ -308,3 +314,83 @@ def test_build_review_messages_without_question_or_context():
     assert "相关语料参考" not in user
     assert "语言：未知（按通用代码审查）" in user
     assert "1 | x = 1" in user
+
+
+# ---------------------------------------------------------------- 大测验（4.6）
+
+
+def test_grand_exam_system_marker_and_schema():
+    assert "输出类型：大测验命题" in GRAND_EXAM_SYSTEM
+    assert CONCRETENESS_RULES in GRAND_EXAM_SYSTEM
+    for field in ("hidden_cases", "required_concept", "input_spec", "output_spec", "sample_input", "sample_output"):
+        assert field in GRAND_EXAM_SYSTEM
+    assert "绕不开" in GRAND_EXAM_SYSTEM  # 必用知识点设计成绕不开的必用项
+
+
+def test_build_grand_exam_messages_assembled():
+    msgs = build_grand_exam_messages(["闭包", "迭代器"], 2, "- 函数\n- 变量")
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    assert "输出类型：大测验命题" in msgs[0]["content"]
+    user = msgs[1]["content"]
+    assert "- 闭包" in user and "- 迭代器" in user
+    assert "语料主题" in user and "- 函数" in user
+    assert "出 2 道" in user
+
+
+def test_build_grand_exam_messages_clamps_and_defaults():
+    msgs = build_grand_exam_messages([], 9, "")
+    assert "出 3 道" in msgs[1]["content"]  # 超上限钳制为 3
+    msgs = build_grand_exam_messages(["闭包"], 0, "")
+    assert "出 1 道" in msgs[1]["content"]
+    assert "必用知识点" in msgs[1]["content"]
+    assert "语料主题" not in msgs[1]["content"]  # 无主题时不带该段
+
+
+def test_grand_review_system_marker_and_schema():
+    assert "输出类型：大测验综合审查" in GRAND_REVIEW_SYSTEM
+    assert CONCRETENESS_RULES in GRAND_REVIEW_SYSTEM
+    for field in ("verdict", "annotations", "complexity", "solution", "concept_feedback"):
+        assert field in GRAND_REVIEW_SYSTEM
+    assert "pass" in GRAND_REVIEW_SYSTEM and "partial" in GRAND_REVIEW_SYSTEM and "fail" in GRAND_REVIEW_SYSTEM
+    assert "规模推演" in GRAND_REVIEW_SYSTEM
+
+
+def test_build_grand_review_messages_assembled():
+    problem = {
+        "id": "p1",
+        "title": "闭包计数器",
+        "task": "每行求和",
+        "input_spec": "多行整数",
+        "output_spec": "每行一个和",
+        "constraints": "1-100 个整数",
+        "required_concept": "闭包",
+    }
+    case_results = [
+        {"input": "1 2\n", "expected": "3", "output": "3", "status": "pass", "error": ""},
+        {"input": "1\n", "expected": "2", "output": "1", "status": "fail", "error": ""},
+    ]
+    msgs = build_grand_review_messages(problem, "python", "print(1 + 1)", case_results)
+    assert "输出类型：大测验综合审查" in msgs[0]["content"]
+    user = msgs[1]["content"]
+    assert "题目：闭包计数器" in user
+    assert "语言：python" in user
+    assert "1 | print(1 + 1)" in user  # 带行号代码
+    assert "输入：'1 2\\n'" in user  # repr 转义后的字面反斜杠
+    assert "状态：pass" in user
+    assert "状态：fail" in user
+
+
+def test_install_suggestion_system_marker():
+    assert "输出类型：环境建议" in INSTALL_SUGGESTION_SYSTEM
+    assert '"suggestion"' in INSTALL_SUGGESTION_SYSTEM
+
+
+def test_build_install_suggestion_messages_assembled():
+    msgs = build_install_suggestion_messages({"title": "闭包计数器", "required_concept": "闭包"}, "javascript")
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    assert "输出类型：环境建议" in msgs[0]["content"]
+    user = msgs[1]["content"]
+    assert "题目：闭包计数器" in user
+    assert "缺失语言环境：javascript" in user
+    msgs = build_install_suggestion_messages({}, "go")
+    assert "缺失语言环境：go" in msgs[1]["content"]

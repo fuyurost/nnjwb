@@ -602,6 +602,28 @@ body.drawer-open { overflow: hidden; }
 .exam-stat-bar { height: 6px; border-radius: 3px; margin-top: 10px; background: var(--md-surface-container-high); overflow: hidden; }
 .exam-stat-bar > i { display: block; height: 100%; background: var(--md-error); }
 .exam-stat-refs { margin-top: 8px; font-size: 12.5px; color: var(--md-on-surface-variant); }
+
+/* 大测验（4.6）：出题 / 判题结果 / 综合审查 */
+.grand-list { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.grand-card .review-field { margin-top: 12px; }
+.grand-card .review-code-input { min-height: 140px; }
+.grand-sample { display: flex; flex-direction: column; gap: 8px; }
+.grand-sample pre { margin: 0; }
+.grand-score-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0 2px; }
+.grand-score { font-weight: 700; font-size: 18px; }
+.grand-score.ok { color: var(--md-success); }
+.grand-score.part { color: var(--md-tertiary); }
+.grand-score.no { color: var(--md-error); }
+.capped-hint { font-size: 12.5px; padding: 2px 10px; border-radius: 12px; background: var(--md-error-container); color: var(--md-on-error-container); }
+.grand-install { margin-top: 10px; }
+.grand-install-label { font-weight: 600; }
+.grand-case-table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 13px; }
+.grand-case-table th, .grand-case-table td { border: 1px solid var(--md-outline-variant); padding: 6px 10px; text-align: left; vertical-align: top; }
+.grand-case-table th { background: var(--md-surface-container); font-weight: 600; }
+.grand-case-table td.mono { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.grand-cf-list { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.grand-cf-item { border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md); padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.grand-cf-item .err-concept { margin-right: 8px; }
 .err-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .err-stats { display: flex; gap: 8px; margin: 0 0 14px; }
 .err-count-badge {
@@ -1050,6 +1072,9 @@ body.drawer-open { overflow: hidden; }
     if (LIVE && h.indexOf("#/exam") === 0) {
       return { name: "exam" };
     }
+    if (LIVE && h.indexOf("#/grand-exam") === 0) {
+      return { name: "grand-exam" };
+    }
     if (LIVE && h.indexOf("#/errors") === 0) {
       return { name: "errors" };
     }
@@ -1074,6 +1099,7 @@ body.drawer-open { overflow: hidden; }
     if (LIVE) {
       h += '<a class="nav-link" href="#/review-code">代码审查</a>';
       h += '<a class="nav-link" href="#/exam">考试</a>';
+      h += '<a class="nav-link" href="#/grand-exam">大测验</a>';
       h += '<a class="nav-link" href="#/errors">错题本</a>';
     }
     nav.innerHTML = h;
@@ -1976,6 +2002,605 @@ body.drawer-open { overflow: hidden; }
     window.scrollTo(0, 0);
   }
 
+  /* ---- 大测验（4.6）：出题 → 本地沙箱判题 → 综合审查 ---- */
+
+  function renderGrandExam(main) {
+    var content = document.createElement("div");
+    content.className = "content";
+    main.innerHTML = "";
+    main.appendChild(content);
+    var h1 = document.createElement("h1");
+    h1.className = "page-title";
+    h1.textContent = "大测验";
+    content.appendChild(h1);
+
+    if (!grandExam || !grandExam.started) {
+      var sub = document.createElement("p");
+      sub.className = "page-subtitle";
+      sub.textContent = "课程综合复习：基于历史错误知识点出 1-3 道算法题，代码在本机沙箱真实判题（隐藏用例）。";
+      content.appendChild(sub);
+      var note = document.createElement("div");
+      note.className = "note-bar";
+      note.textContent = "判题在你自己的环境真实运行；缺少语言环境时该项标记「未验证运行」，得分上限 50。";
+      content.appendChild(note);
+      var cfg = document.createElement("div");
+      cfg.className = "exam-config";
+      var label = document.createElement("span");
+      label.textContent = "题目数量";
+      cfg.appendChild(label);
+      var chips = document.createElement("div");
+      chips.className = "chips";
+      var grandCount = 3;
+      var chipBtns = [];
+      var c;
+      for (c = 1; c <= 3; c++) {
+        (function (n) {
+          var chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "chip" + (n === grandCount ? " active" : "");
+          chip.textContent = n + " 题";
+          chip.addEventListener("click", function () {
+            grandCount = n;
+            var j;
+            for (j = 0; j < chipBtns.length; j++) {
+              chipBtns[j].classList.toggle("active", chipBtns[j] === chip);
+            }
+          });
+          chipBtns.push(chip);
+          chips.appendChild(chip);
+        })(c);
+      }
+      cfg.appendChild(chips);
+      var startBtn = document.createElement("button");
+      startBtn.type = "button";
+      startBtn.className = "btn primary";
+      startBtn.textContent = "开始大测验";
+      startBtn.addEventListener("click", function () {
+        if (startBtn.disabled) return;
+        startBtn.disabled = true;
+        startBtn.textContent = "出题中…";
+        apiPost("/api/grand-exam", { count: grandCount }, function (res) {
+          startBtn.disabled = false;
+          startBtn.textContent = "开始大测验";
+          if (res.error) return;
+          var problems = res.problems || [];
+          if (!problems.length) {
+            snackbar("出题失败：没有返回题目");
+            return;
+          }
+          grandExam = {
+            session_id: res.session_id,
+            problems: problems,
+            solutions: {},
+            started: true,
+            done: false,
+            results: null
+          };
+          render();
+        });
+      });
+      cfg.appendChild(startBtn);
+      content.appendChild(cfg);
+      content.appendChild(footerEl());
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    if (grandExam.done) {
+      renderGrandResults(content);
+      return;
+    }
+
+    var note2 = document.createElement("div");
+    note2.className = "note-bar";
+    note2.textContent = "每题选择一个语言并编写解答：程序读 stdin、写 stdout。提交后隐藏用例在本机沙箱真实运行判题。";
+    content.appendChild(note2);
+    var list = document.createElement("div");
+    list.className = "grand-list";
+    var i;
+    for (i = 0; i < grandExam.problems.length; i++) {
+      list.appendChild(grandProblemCard(grandExam.problems[i]));
+    }
+    content.appendChild(list);
+    var actions = document.createElement("div");
+    actions.className = "exam-actions";
+    var submitBtn = document.createElement("button");
+    submitBtn.type = "button";
+    submitBtn.className = "btn primary";
+    submitBtn.textContent = "提交判题";
+    submitBtn.addEventListener("click", function () {
+      if (submitBtn.disabled) return;
+      // 只提交填写了代码的题目（空解答不参与判题，避免 400）。
+      var solutions = [];
+      var j;
+      for (j = 0; j < grandExam.problems.length; j++) {
+        var p = grandExam.problems[j];
+        var sol = grandExam.solutions[p.id] || { language: "python", code: "" };
+        if (sol.code.trim()) {
+          solutions.push({ problem_id: p.id, language: sol.language, code: sol.code });
+        }
+      }
+      if (!solutions.length) {
+        snackbar("请至少填写一题的代码");
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = "判题中…";
+      apiPost("/api/grand-exam/submit", {
+        session_id: grandExam.session_id,
+        solutions: solutions
+      }, function (res) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "提交判题";
+        if (res.error) return;
+        grandExam.results = res.results || [];
+        grandExam.done = true;
+        render();
+      });
+    });
+    actions.appendChild(submitBtn);
+    content.appendChild(actions);
+    content.appendChild(footerEl());
+    highlightScope(content);
+    window.scrollTo(0, 0);
+  }
+
+  function grandPreBlock(text) {
+    var pre = document.createElement("pre");
+    var codeEl = document.createElement("code");
+    codeEl.textContent = text || "";
+    pre.appendChild(codeEl);
+    return pre;
+  }
+
+  function grandProblemCard(p) {
+    var card = document.createElement("div");
+    card.className = "step-card exercise grand-card";
+    var head = document.createElement("div");
+    head.className = "exam-q-head";
+    var idx = document.createElement("span");
+    idx.className = "exam-q-index";
+    idx.textContent = p.title || p.id || "";
+    head.appendChild(idx);
+    if (p.required_concept) {
+      var chip = document.createElement("span");
+      chip.className = "concept-chip";
+      chip.textContent = "必用知识点：" + p.required_concept;
+      head.appendChild(chip);
+    }
+    card.appendChild(head);
+
+    function addSection(labelText, bodyEl) {
+      var sec = document.createElement("div");
+      sec.className = "open-section";
+      var t = document.createElement("div");
+      t.className = "open-section-title";
+      t.textContent = labelText;
+      sec.appendChild(t);
+      sec.appendChild(bodyEl);
+      card.appendChild(sec);
+    }
+    if (p.background) {
+      var bg = document.createElement("div");
+      bg.className = "md";
+      bg.innerHTML = md(p.background);
+      addSection("背景", bg);
+    }
+    if (p.task) {
+      var task = document.createElement("div");
+      task.className = "md";
+      task.innerHTML = md(p.task);
+      addSection("任务", task);
+    }
+    if (p.input_spec) addSection("输入规格", grandPreBlock(p.input_spec));
+    if (p.output_spec) addSection("输出规格", grandPreBlock(p.output_spec));
+    if (p.constraints) {
+      var cons = document.createElement("div");
+      cons.className = "md";
+      cons.innerHTML = md(p.constraints);
+      addSection("约束", cons);
+    }
+    if (p.sample_input || p.sample_output) {
+      var sample = document.createElement("div");
+      sample.className = "grand-sample";
+      var si = document.createElement("div");
+      si.appendChild(grandPreBlock("输入：\n" + (p.sample_input || "")));
+      var so = document.createElement("div");
+      so.appendChild(grandPreBlock("输出：\n" + (p.sample_output || "")));
+      sample.appendChild(si);
+      sample.appendChild(so);
+      addSection("示例", sample);
+    }
+
+    var langRow = document.createElement("div");
+    langRow.className = "review-field";
+    var langLabel = document.createElement("label");
+    langLabel.setAttribute("for", "grand-lang-" + p.id);
+    langLabel.textContent = "语言";
+    var langSelect = document.createElement("select");
+    langSelect.className = "select";
+    langSelect.id = "grand-lang-" + p.id;
+    var langChoices = [
+      ["python", "Python"],
+      ["javascript", "JavaScript"],
+      ["go", "Go"],
+      ["rust", "Rust"],
+      ["java", "Java"],
+      ["cpp", "C++"]
+    ];
+    var c;
+    for (c = 0; c < langChoices.length; c++) {
+      var optEl = document.createElement("option");
+      optEl.value = langChoices[c][0];
+      optEl.textContent = langChoices[c][1];
+      langSelect.appendChild(optEl);
+    }
+    langRow.appendChild(langLabel);
+    langRow.appendChild(langSelect);
+    card.appendChild(langRow);
+
+    var codeLabel = document.createElement("label");
+    codeLabel.setAttribute("for", "grand-code-" + p.id);
+    codeLabel.textContent = "解答（读 stdin，写 stdout）";
+    var codeArea = document.createElement("textarea");
+    codeArea.className = "review-code-input";
+    codeArea.id = "grand-code-" + p.id;
+    codeArea.placeholder = "# 在这里写解答…";
+    codeArea.spellcheck = false;
+    card.appendChild(codeLabel);
+    card.appendChild(codeArea);
+
+    function persist() {
+      grandExam.solutions[p.id] = { language: langSelect.value, code: codeArea.value };
+    }
+    langSelect.addEventListener("change", persist);
+    codeArea.addEventListener("input", persist);
+    var existing = grandExam.solutions[p.id];
+    if (existing) {
+      langSelect.value = existing.language || "python";
+      codeArea.value = existing.code || "";
+    }
+    return card;
+  }
+
+  function grandVerdictBadge(res) {
+    var badge = document.createElement("span");
+    badge.className = "verdict";
+    if (res.run_status === "unverified") {
+      badge.classList.add("part");
+      badge.textContent = "未验证运行";
+      return badge;
+    }
+    var v = (res.review && res.review.verdict) || "fail";
+    badge.classList.add(v === "pass" ? "ok" : (v === "partial" ? "part" : "no"));
+    badge.textContent = v === "pass" ? "通过" : (v === "partial" ? "部分通过" : "未通过");
+    return badge;
+  }
+
+  function renderGrandResults(content) {
+    var doneTitle = document.createElement("div");
+    doneTitle.className = "review-done-title";
+    doneTitle.textContent = "大测验完成";
+    content.appendChild(doneTitle);
+    var hint = document.createElement("div");
+    hint.className = "note-bar";
+    hint.textContent = "隐藏用例已在本机沙箱真实运行；结果与错误概念已记入错题本";
+    content.appendChild(hint);
+
+    var results = grandExam.results || [];
+    var r;
+    for (r = 0; r < results.length; r++) {
+      content.appendChild(grandResultCard(results[r]));
+    }
+    var actions = document.createElement("div");
+    actions.className = "exam-actions";
+    var backBtn = document.createElement("a");
+    backBtn.className = "btn primary";
+    backBtn.href = "#/grand-exam";
+    backBtn.textContent = "再测一次";
+    backBtn.addEventListener("click", function () {
+      grandExam = null;
+    });
+    actions.appendChild(backBtn);
+    content.appendChild(actions);
+    content.appendChild(footerEl());
+    window.scrollTo(0, 0);
+  }
+
+  function grandResultCard(res) {
+    var card = document.createElement("div");
+    card.className = "step-card exercise grand-card";
+    var head = document.createElement("div");
+    head.className = "exam-q-head";
+    var idx = document.createElement("span");
+    idx.className = "exam-q-index";
+    idx.textContent = res.title || res.problem_id || "";
+    head.appendChild(idx);
+    head.appendChild(grandVerdictBadge(res));
+    if (res.required_concept) {
+      var chip = document.createElement("span");
+      chip.className = "concept-chip";
+      chip.textContent = "必用知识点：" + res.required_concept;
+      head.appendChild(chip);
+    }
+    card.appendChild(head);
+
+    var scoreRow = document.createElement("div");
+    scoreRow.className = "grand-score-row";
+    var score = document.createElement("span");
+    score.className = "grand-score" + (res.score >= 60 ? " ok" : (res.score > 0 ? " part" : " no"));
+    score.textContent = "得分 " + res.score;
+    scoreRow.appendChild(score);
+    if (res.capped) {
+      var hint = document.createElement("span");
+      hint.className = "capped-hint";
+      hint.textContent = "可运行性未验证，得分上限 50";
+      scoreRow.appendChild(hint);
+    }
+    card.appendChild(scoreRow);
+
+    if (res.install_suggestion) {
+      var inst = document.createElement("div");
+      inst.className = "review-fix-note grand-install";
+      inst.innerHTML = '<span class="grand-install-label">环境建议：</span>' + md(res.install_suggestion);
+      card.appendChild(inst);
+    }
+
+    var cases = res.case_results || [];
+    var tTitle = document.createElement("div");
+    tTitle.className = "review-section-title";
+    tTitle.textContent = "判题用例（本机沙箱真实运行）";
+    card.appendChild(tTitle);
+    var table = document.createElement("table");
+    table.className = "grand-case-table";
+    var thead = document.createElement("thead");
+    var headRow = document.createElement("tr");
+    var headLabels = ["#", "输入", "期望输出", "实际输出", "状态"];
+    var hc;
+    for (hc = 0; hc < headLabels.length; hc++) {
+      var th = document.createElement("th");
+      th.textContent = headLabels[hc];
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    var tbody = document.createElement("tbody");
+    var ci;
+    for (ci = 0; ci < cases.length; ci++) {
+      var cs = cases[ci];
+      var rowEl = document.createElement("tr");
+      var numTd = document.createElement("td");
+      numTd.textContent = String(ci + 1);
+      rowEl.appendChild(numTd);
+      var inTd = document.createElement("td");
+      inTd.className = "mono";
+      inTd.textContent = cs.input || "";
+      rowEl.appendChild(inTd);
+      var expTd = document.createElement("td");
+      expTd.className = "mono";
+      expTd.textContent = cs.expected || "";
+      rowEl.appendChild(expTd);
+      var outTd = document.createElement("td");
+      outTd.className = "mono";
+      outTd.textContent = cs.output || "";
+      rowEl.appendChild(outTd);
+      var stTd = document.createElement("td");
+      var stBadge = document.createElement("span");
+      stBadge.className = "status-badge " + (cs.status === "pass" ? "resolved" : "open");
+      var stLabel = cs.status === "pass" ? "通过" : (cs.status === "fail" ? "失败" : (cs.status === "timeout" ? "超时" : (cs.status === "error" ? "报错" : "无法运行")));
+      stBadge.textContent = stLabel;
+      stTd.appendChild(stBadge);
+      rowEl.appendChild(stTd);
+      tbody.appendChild(rowEl);
+    }
+    table.appendChild(tbody);
+    card.appendChild(table);
+
+    var code = (grandExam.solutions[res.problem_id] || {}).code || "";
+    if (res.review) {
+      var codeBox = document.createElement("div");
+      codeBox.className = "review-results";
+      renderGrandReview(codeBox, code, res.review);
+      card.appendChild(codeBox);
+    }
+    return card;
+  }
+
+  function renderGrandReview(box, code, review) {
+    var annotations = review.annotations || [];
+    var byLine = {};
+    var i;
+    for (i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      var ln = a.line;
+      if (!byLine[ln]) byLine[ln] = [];
+      byLine[ln].push(i);
+    }
+
+    var codeTitle = document.createElement("div");
+    codeTitle.className = "review-section-title";
+    codeTitle.textContent = "批注式质量审查";
+    box.appendChild(codeTitle);
+
+    var pre = document.createElement("div");
+    pre.className = "review-code";
+    var lines = code.split("\n");
+    var n;
+    for (n = 0; n < lines.length; n++) {
+      var row = document.createElement("div");
+      row.className = "review-line" + (byLine[n + 1] ? " annotated" : "");
+      var num = document.createElement("span");
+      num.className = "review-line-num";
+      num.textContent = String(n + 1);
+      row.appendChild(num);
+      var lineCode = document.createElement("code");
+      lineCode.textContent = lines[n] === "" ? " " : lines[n];
+      row.appendChild(lineCode);
+      if (byLine[n + 1]) {
+        var chips = document.createElement("span");
+        chips.className = "review-chips";
+        var k;
+        for (k = 0; k < byLine[n + 1].length; k++) {
+          (function (idx) {
+            var ann = annotations[idx];
+            var chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "review-chip " + ann.type;
+            chip.textContent = reviewTypeLabel(ann.type);
+            chip.setAttribute("data-ann", String(idx));
+            chip.addEventListener("click", function () {
+              var card = annCards[idx];
+              if (!card) return;
+              card.scrollIntoView({ behavior: "smooth", block: "center" });
+              card.classList.remove("flash");
+              void card.offsetWidth;
+              card.classList.add("flash");
+            });
+            chips.appendChild(chip);
+          })(byLine[n + 1][k]);
+        }
+        row.appendChild(chips);
+      }
+      pre.appendChild(row);
+    }
+    box.appendChild(pre);
+
+    var annTitle = document.createElement("div");
+    annTitle.className = "review-section-title";
+    annTitle.textContent = "批注详情";
+    box.appendChild(annTitle);
+
+    var annList = document.createElement("div");
+    annList.className = "review-annotations";
+    var annCards = [];
+    var m;
+    for (m = 0; m < annotations.length; m++) {
+      (function (ann, mi) {
+        var card = document.createElement("div");
+        card.className = "review-ann-card " + ann.type;
+        var head = document.createElement("div");
+        head.className = "review-ann-head";
+        var t = document.createElement("span");
+        t.className = "review-chip " + ann.type;
+        t.textContent = reviewTypeLabel(ann.type);
+        var title = document.createElement("span");
+        title.className = "review-ann-title";
+        title.textContent = ann.title || "";
+        var lineTag = document.createElement("span");
+        lineTag.className = "review-ann-line";
+        lineTag.textContent = "L" + ann.line;
+        head.appendChild(t);
+        head.appendChild(title);
+        head.appendChild(lineTag);
+        card.appendChild(head);
+        var textDiv = document.createElement("div");
+        textDiv.className = "md";
+        textDiv.innerHTML = md(ann.text || "");
+        card.appendChild(textDiv);
+        var concDiv = document.createElement("div");
+        concDiv.className = "review-ann-concrete";
+        concDiv.textContent = ann.concrete_explanation || "";
+        card.appendChild(concDiv);
+        if (ann.doc_ref) {
+          if (/^https?:/i.test(ann.doc_ref)) {
+            var aLink = document.createElement("a");
+            aLink.className = "annotation-docref";
+            aLink.href = ann.doc_ref;
+            aLink.target = "_blank";
+            aLink.rel = "noopener";
+            aLink.textContent = "语料参考：" + ann.doc_ref;
+            card.appendChild(aLink);
+          } else {
+            var refText = document.createElement("div");
+            refText.className = "annotation-docref-plain";
+            refText.textContent = "语料参考：" + ann.doc_ref;
+            card.appendChild(refText);
+          }
+        }
+        annList.appendChild(card);
+        annCards.push(card);
+      })(annotations[m], m);
+    }
+    box.appendChild(annList);
+
+    var cxTitle = document.createElement("div");
+    cxTitle.className = "review-section-title";
+    cxTitle.textContent = "复杂度规模推演";
+    box.appendChild(cxTitle);
+    var cxTable = document.createElement("table");
+    cxTable.className = "review-cx-table";
+    var thead = document.createElement("thead");
+    var headRow = document.createElement("tr");
+    var headLabels = ["输入规模", "操作数", "现实时间"];
+    var hc;
+    for (hc = 0; hc < headLabels.length; hc++) {
+      var th = document.createElement("th");
+      th.textContent = headLabels[hc];
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    cxTable.appendChild(thead);
+    var tbody = document.createElement("tbody");
+    var cxRows = review.complexity || [];
+    var rc;
+    for (rc = 0; rc < cxRows.length; rc++) {
+      var rowEl = document.createElement("tr");
+      var cells = ["scale", "ops", "time"];
+      var cc;
+      for (cc = 0; cc < cells.length; cc++) {
+        var td = document.createElement("td");
+        td.textContent = cxRows[rc][cells[cc]] || "";
+        rowEl.appendChild(td);
+      }
+      tbody.appendChild(rowEl);
+    }
+    cxTable.appendChild(tbody);
+    box.appendChild(cxTable);
+
+    if (review.solution) {
+      var solTitle = document.createElement("div");
+      solTitle.className = "review-section-title";
+      solTitle.textContent = "题解";
+      box.appendChild(solTitle);
+      var sol = document.createElement("div");
+      sol.className = "md";
+      sol.innerHTML = md(review.solution);
+      box.appendChild(sol);
+    }
+
+    var cf = review.concept_feedback || [];
+    if (cf.length) {
+      var cfTitle = document.createElement("div");
+      cfTitle.className = "review-section-title";
+      cfTitle.textContent = "概念反馈";
+      box.appendChild(cfTitle);
+      var cfList = document.createElement("div");
+      cfList.className = "grand-cf-list";
+      var fi;
+      for (fi = 0; fi < cf.length; fi++) {
+        var item = document.createElement("div");
+        item.className = "grand-cf-item";
+        var cname = document.createElement("span");
+        cname.className = "err-concept";
+        cname.textContent = cf[fi].concept || "";
+        var cstatus = document.createElement("span");
+        cstatus.className = "status-badge " + (cf[fi].status === "correct" ? "resolved" : "open");
+        cstatus.textContent = cf[fi].status === "correct" ? "用对" : "用错";
+        item.appendChild(cname);
+        item.appendChild(cstatus);
+        if (cf[fi].note) {
+          var cnote = document.createElement("div");
+          cnote.className = "md";
+          cnote.innerHTML = md(cf[fi].note);
+          item.appendChild(cnote);
+        }
+        cfList.appendChild(item);
+      }
+      box.appendChild(cfList);
+    }
+    highlightScope(box);
+  }
+
   /* ---- 错题本 ---- */
 
   function renderErrors(main) {
@@ -2414,6 +3039,9 @@ body.drawer-open { overflow: hidden; }
     } else if (r.name === "exam") {
       closeDrawer();
       renderExam(main);
+    } else if (r.name === "grand-exam") {
+      closeDrawer();
+      renderGrandExam(main);
     } else if (r.name === "errors") {
       renderErrors(main);
     } else {
@@ -2433,6 +3061,8 @@ body.drawer-open { overflow: hidden; }
   var fabEl = null;
   /* 考试会话状态：started=已开考，done=已提交出结果。answers 按 qid 存答案文本。 */
   var examState = null; // { count, questions, answers, started, done, results, stats }
+  /* 大测验状态：started=已出题，done=已提交判题出结果。solutions 按 problem_id 存 {language, code}。 */
+  var grandExam = null; // { session_id, problems, solutions, started, done, results }
 
   function snackbar(msg) {
     if (!snackbarEl) {

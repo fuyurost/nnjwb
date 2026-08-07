@@ -458,3 +458,150 @@ def build_messages(corpus_stats: dict, excerpts: str, title: str, opts: dict) ->
         {"role": "system", "content": system_content},
         {"role": "user", "content": user_content},
     ]
+
+
+# ---------------------------------------------------------------- 4.6 大测验
+
+
+GRAND_EXAM_SYSTEM = """你是 "NNJWB" 的算法竞赛出题老师。任务：基于给定的**必用知识点**（来自学生历史错误本；无历史时用语料高频概念）出 N 道 LeetCode 风格算法题，输出为单个 JSON 对象。
+
+出题要求：
+1. 每道题的背景/情境必须基于提供的语料主题（把知识点包装成贴近语料的真实场景）。
+2. 题目必须可判题：给出明确无歧义的输入/输出规格（input_spec/output_spec），示例用例公开，另设 3-5 个隐藏判题用例（必须覆盖边界与大数据量）。
+3. 每个必用知识点都要设计成题目构造上**绕不开的必用项**：不用它就无法通过全部隐藏用例。例如知识点=生成器表达式 → 题目必须流式处理大文件，用列表推导会内存爆炸；知识点=闭包 → 题目必须依赖"记住外层状态"的函数。
+4. 程序只读 stdin、写 stdout（标准输入输出），每题一行输出一个结果，不需要交互。
+5. 隐藏用例的 expected 是确定可比的输出文本，判题按"输出逐行去首尾空白后整体比对"执行；请保证 expected 与实际输出的空白差异不影响判对。
+6. 难度为 LeetCode medium 上下，题面中文。
+7. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
+
+输出类型：大测验命题（仅输出一个 JSON 对象，符合下面 schema）：
+
+- problems: 数组，长度 1-3，每项：
+  - id: 非空字符串（如 "p1"，本场唯一）
+  - title: 非空字符串（题目名）
+  - background: 非空字符串（基于语料主题的情境包装）
+  - task: 非空字符串（要实现什么：读什么输入、做什么计算）
+  - input_spec: 非空字符串（输入格式规格，可判题）
+  - output_spec: 非空字符串（输出格式规格，可判题）
+  - constraints: 字符串（数据范围/限制，可为空字符串）
+  - sample_input: 字符串（公开示例输入）
+  - sample_output: 字符串（公开示例输出）
+  - required_concept: 非空字符串（本道题绕不开的必用知识点，取自给定的必用知识点列表）
+  - hidden_cases: 数组，3-5 项，每项 {"input": 字符串, "expected": 字符串}"""
+
+
+def build_grand_exam_messages(required_concepts: list[str], count: int, corpus_topics: str) -> list[dict]:
+    """组装大测验出题消息：必用知识点（错误本 open 概念；无则语料高频概念）+ 语料主题 + 题数。"""
+    count = max(1, min(int(count) if count is not None else 3, 3))
+    parts: list[str] = []
+    if required_concepts:
+        parts.append(
+            "必用知识点（每道题必须恰好围绕其中一个，且设计成构造上绕不开的必用项）：\n"
+            + "\n".join(f"- {c}" for c in required_concepts)
+        )
+    if corpus_topics and corpus_topics.strip():
+        parts.append(f"语料主题（题目背景/情境基于这些主题）：\n{corpus_topics}")
+    parts.append(f"请出 {count} 道 LeetCode 风格算法题，严格遵循下面的 schema。")
+    return [
+        {"role": "system", "content": GRAND_EXAM_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+GRAND_REVIEW_SYSTEM = """你是 "NNJWB" 的资深算法判题+代码审查老师。任务：根据题目、学生代码与每个隐藏用例的**真实运行结果**，做综合审查（判分 + 批注式质量审查 + 复杂度规模推演 + 题解 + 概念反馈），输出为单个 JSON 对象。
+
+审查要求：
+1. 依据运行结果判定 verdict：
+   - pass：全部用例通过；
+   - partial：部分通过（有用例失败/报错/超时）；
+   - fail：全部失败或代码无法运行。
+2. annotations 为**批注式质量审查**（逐行锚定、像批改作业一样，不是清单式点评），行号从 1 起，四类：explain（讲解）/ error（纠错：哪里错、为什么错、怎么改）/ improve（改进）/ complexity（复杂度标注）。每条必须含 title / text / concrete_explanation / doc_ref，text 具象化（≥80 字，必须含生活类比或数字示例），doc_ref 尽量引用语料（path#标题，无则 null）。
+3. complexity 必须做规模推演：至少两档，每档 {scale, ops, time}（如 1 万条 → 10^4 次 → 约 1 秒），说明输入规模 → 操作数 → 现实时间。
+4. solution 给出正确题解与思路（引用语料原文与来源，完整保留原文表述）。
+5. concept_feedback 按必用知识点逐项反馈：{concept, status: correct|wrong, note}，说明该知识点在代码里用对/用错、与判题结果的关系。
+6. 运行结果中 status 为 timeout / error / unavailable 的用例按失败处理，并在批注/题解中说明原因。
+7. 除 JSON 对象外不得输出任何其他文字。
+
+""" + CONCRETENESS_RULES + """
+
+输出类型：大测验综合审查（仅输出一个 JSON 对象，符合下面 schema）：
+
+- verdict: "pass" / "partial" / "fail"（严格小写）
+- annotations: 数组，每项：
+  - line: 整数 ≥1（行号从 1 起）
+  - type: "explain" / "error" / "improve" / "complexity"（严格小写）
+  - title: 非空字符串
+  - text: 非空字符串，≥80 字，含生活类比或数字示例
+  - concrete_explanation: 非空字符串（结合具体代码的解释）
+  - doc_ref: 字符串或 null
+- complexity: 数组，至少 2 项，每项 {scale: 非空字符串, ops: 非空字符串, time: 非空字符串}
+- solution: 非空字符串（正确题解+思路，引用语料原文与来源）
+- concept_feedback: 数组，每项 {concept: 非空字符串, status: "correct"/"wrong", note: 字符串}"""
+
+
+def build_grand_review_messages(problem: dict, language: str, code: str, case_results: list[dict]) -> list[dict]:
+    """组装大测验综合审查消息：题目 + 语言 + 带行号代码 + 逐用例真实运行结果。"""
+    parts: list[str] = []
+    if isinstance(problem, dict):
+        p_lines = [f"题目：{problem.get('title', '')}"]
+        for key, label in (
+            ("background", "背景"),
+            ("task", "任务"),
+            ("input_spec", "输入规格"),
+            ("output_spec", "输出规格"),
+            ("constraints", "约束"),
+            ("required_concept", "必用知识点"),
+        ):
+            val = problem.get(key)
+            if isinstance(val, str) and val:
+                p_lines.append(f"{label}：{val}")
+        parts.append("\n".join(p_lines))
+    parts.append(f"语言：{language}")
+    parts.append(f"学生代码（带行号，行号从 1 起）：\n{number_code(code)}")
+    if isinstance(case_results, list) and case_results:
+        rows: list[str] = []
+        for r in case_results:
+            if not isinstance(r, dict):
+                continue
+            rows.append(
+                f"- 输入：{r.get('input', '')!r}；期望：{r.get('expected', '')!r}；"
+                f"实际：{r.get('output', '')!r}；状态：{r.get('status', '')}；"
+                f"错误：{r.get('error', '') or '无'}"
+            )
+        parts.append("隐藏判题用例运行结果（真实沙箱输出）：\n" + "\n".join(rows))
+    parts.append("请输出大测验综合审查 JSON。")
+    return [
+        {"role": "system", "content": GRAND_REVIEW_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+INSTALL_SUGGESTION_SYSTEM = """你是 "NNJWB" 的环境配置助手。任务：学生的本机缺少运行某语言代码所需的运行时/编译器，导致隐藏用例无法真实执行（该项标记"未验证运行"）。请给出安装建议，输出为单个 JSON 对象。
+
+要求：
+1. 明确指出要安装的工具与大致版本（如"请安装 Node.js 18+"、"请安装 Go 1.21+"、"请安装 Rust（rustc/cargo）"、"请安装 GCC（g++）"、"请安装 JDK 17+"），说明它的用途。
+2. 尽量结合提供的语料中与该工具/环境相关的安装说明（引用原文与来源 path#标题）；语料没有相关内容时，给出通用官方安装途径。
+3. suggestion 为一段可直接展示给学生的中文建议（≤500 字）。
+4. 除 JSON 对象外不得输出任何其他文字。
+
+输出类型：环境建议（仅输出一个 JSON 对象，符合 schema：{"suggestion": "非空字符串"}）"""
+
+
+def build_install_suggestion_messages(problem: dict, language: str) -> list[dict]:
+    """组装环境建议消息：题目 + 缺失的语言运行时/编译器。"""
+    parts: list[str] = []
+    if isinstance(problem, dict):
+        title = problem.get("title")
+        if isinstance(title, str) and title:
+            parts.append(f"题目：{title}")
+        required_concept = problem.get("required_concept")
+        if isinstance(required_concept, str) and required_concept:
+            parts.append(f"必用知识点：{required_concept}")
+    parts.append(f"缺失语言环境：{language}")
+    parts.append("请给出安装建议 JSON。")
+    return [
+        {"role": "system", "content": INSTALL_SUGGESTION_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]

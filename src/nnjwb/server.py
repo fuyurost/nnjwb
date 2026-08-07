@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import threading
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,8 +22,12 @@ from .prompts import (
     build_concept_messages,
     build_exam_messages,
     build_exercise_messages,
+    build_grand_exam_messages,
+    build_grand_review_messages,
+    build_install_suggestion_messages,
     build_review_messages,
 )
+from .sandbox import run_cases
 
 MAX_BODY_BYTES = 1024 * 1024  # 请求体上限 1 MiB
 MAX_HISTORY_MESSAGES = 10
@@ -48,6 +53,9 @@ def create_server(host: str, port: int, out_dir: Path, ctx: ServerContext) -> Th
     server.out_dir = Path(out_dir)
     server.ctx = ctx
     server.error_lock = threading.Lock()
+    # 大测验会话（内存态）：session_id → {problems, created_at}。
+    # 单用户本地使用，内存存储足够；重启后会话自然失效。
+    server.grand_sessions: dict[str, dict] = {}
     server.daemon_threads = True
     return server
 
@@ -348,6 +356,212 @@ def validate_review_result(data) -> tuple[dict, list[str]]:
     return {"annotations": out_ann, "fixed_code": fixed_code, "complexity": out_cx}, errs
 
 
+def _corpus_high_freq_concepts(units, top: int = 5) -> list[str]:
+    """从语料单元标题提取高频概念：CJK 相邻二元组 + ASCII 词，按词频降序取前 top 个。"""
+    freq: dict[str, int] = {}
+    for unit in units:
+        title = getattr(unit, "title", "") or ""
+        for w in _WORD_RE.findall(title):
+            freq[w] = freq.get(w, 0) + 1
+        for i in range(len(title) - 1):
+            if _CJK_RE.fullmatch(title[i]) and _CJK_RE.fullmatch(title[i + 1]):
+                bigram = title[i : i + 2]
+                freq[bigram] = freq.get(bigram, 0) + 1
+    ranked = sorted(freq.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [c for c, _n in ranked[:top]]
+
+
+def _corpus_topics(units, limit: int = 20) -> str:
+    """把语料单元标题/路径渲染成出题背景可用的主题清单。"""
+    lines = [f"- {u.title}（{u.path}）" for u in units[:limit] if getattr(u, "title", "")]
+    return "\n".join(lines)
+
+
+def validate_grand_exam(data) -> tuple[list[dict], list[str]]:
+    """校验大测验出题 JSON；返回 (规范化 problems, 错误列表)。
+
+    要求：problems 为 1-3 项的数组；每题 id/title/task/input_spec/output_spec/
+    required_concept 非空；hidden_cases 为 3-5 项且每项 input/expected 均为字符串。
+    """
+    errs: list[str] = []
+    if not isinstance(data, dict):
+        return [], ["根对象必须是 JSON 对象"]
+    problems = data.get("problems")
+    if not isinstance(problems, list) or not problems:
+        return [], ["problems 必须是非空数组"]
+    if len(problems) > 3:
+        return [], ["problems 最多 3 道"]
+    out: list[dict] = []
+    for i, p in enumerate(problems):
+        if not isinstance(p, dict):
+            errs.append(f"problems[{i}] 必须是对象")
+            continue
+        norm: dict = {}
+        for key in (
+            "id",
+            "title",
+            "background",
+            "task",
+            "input_spec",
+            "output_spec",
+            "constraints",
+            "sample_input",
+            "sample_output",
+            "required_concept",
+        ):
+            val = p.get(key)
+            if not isinstance(val, str):
+                val = ""
+            norm[key] = val
+        for key in ("id", "title", "task", "input_spec", "output_spec", "required_concept"):
+            if not norm[key].strip():
+                errs.append(f"problems[{i}].{key} 必须是非空字符串")
+        hidden = p.get("hidden_cases")
+        if not isinstance(hidden, list) or not (3 <= len(hidden) <= 5):
+            errs.append(f"problems[{i}].hidden_cases 必须是 3-5 项的数组")
+            hidden = []
+        norm_hidden: list[dict] = []
+        for j, hc in enumerate(hidden):
+            if not isinstance(hc, dict):
+                errs.append(f"problems[{i}].hidden_cases[{j}] 必须是对象")
+                continue
+            inp = hc.get("input")
+            exp = hc.get("expected")
+            if not isinstance(inp, str) or not isinstance(exp, str):
+                errs.append(f"problems[{i}].hidden_cases[{j}] 的 input/expected 必须是字符串")
+                continue
+            norm_hidden.append({"input": inp, "expected": exp})
+        norm["hidden_cases"] = norm_hidden
+        out.append(norm)
+    return out, errs
+
+
+def validate_grand_review(data) -> tuple[dict, list[str]]:
+    """校验大测验综合审查 JSON；返回 (规范化结果, 错误列表)。
+
+    verdict 必须 pass/partial/fail；annotations 非空且逐项锚定行；
+    complexity 至少两档；solution 非空；concept_feedback 逐项 concept/status 合法。
+    """
+    errs: list[str] = []
+    if not isinstance(data, dict):
+        return {}, ["根对象必须是 JSON 对象"]
+    verdict = data.get("verdict")
+    if verdict not in ("pass", "partial", "fail"):
+        errs.append("verdict 必须是 pass/partial/fail")
+        verdict = ""
+    annotations = data.get("annotations")
+    if not isinstance(annotations, list) or not annotations:
+        errs.append("annotations 必须是非空数组")
+        annotations = []
+    out_ann: list[dict] = []
+    for i, a in enumerate(annotations):
+        if not isinstance(a, dict):
+            errs.append(f"annotations[{i}] 必须是对象")
+            continue
+        line = a.get("line")
+        if not isinstance(line, int) or isinstance(line, bool) or line < 1:
+            errs.append(f"annotations[{i}].line 必须是 ≥1 的整数")
+            line = 0
+        atype = a.get("type")
+        if atype not in _REVIEW_TYPES:
+            errs.append(f"annotations[{i}].type 必须是 explain/error/improve/complexity")
+            atype = ""
+        title = a.get("title")
+        if not isinstance(title, str) or not title.strip():
+            errs.append(f"annotations[{i}].title 必须是非空字符串")
+            title = ""
+        text = a.get("text")
+        if not isinstance(text, str) or not text.strip():
+            errs.append(f"annotations[{i}].text 必须是非空字符串")
+            text = ""
+        concrete_explanation = a.get("concrete_explanation")
+        if not isinstance(concrete_explanation, str) or not concrete_explanation.strip():
+            errs.append(f"annotations[{i}].concrete_explanation 必须是非空字符串")
+            concrete_explanation = ""
+        doc_ref = a.get("doc_ref")
+        if doc_ref is not None and not isinstance(doc_ref, str):
+            errs.append(f"annotations[{i}].doc_ref 必须是字符串或 null")
+            doc_ref = None
+        out_ann.append(
+            {
+                "line": line,
+                "type": atype,
+                "title": title,
+                "text": text,
+                "concrete_explanation": concrete_explanation,
+                "doc_ref": doc_ref,
+            }
+        )
+    complexity = data.get("complexity")
+    if not isinstance(complexity, list) or len(complexity) < 2:
+        errs.append("complexity 必须是至少 2 项的数组（规模推演至少两档）")
+        complexity = []
+    out_cx: list[dict] = []
+    for i, c in enumerate(complexity):
+        if not isinstance(c, dict):
+            errs.append(f"complexity[{i}] 必须是对象")
+            continue
+        row: dict = {}
+        for key in _REVIEW_COMPLEXITY_FIELDS:
+            val = c.get(key)
+            if not isinstance(val, str) or not val.strip():
+                errs.append(f"complexity[{i}].{key} 必须是非空字符串")
+                row[key] = ""
+            else:
+                row[key] = val
+        out_cx.append(row)
+    solution = data.get("solution")
+    if not isinstance(solution, str) or not solution.strip():
+        errs.append("solution 必须是非空字符串")
+        solution = ""
+    concept_feedback = data.get("concept_feedback")
+    if not isinstance(concept_feedback, list):
+        errs.append("concept_feedback 必须是数组")
+        concept_feedback = []
+    out_cf: list[dict] = []
+    for i, cf in enumerate(concept_feedback):
+        if not isinstance(cf, dict):
+            errs.append(f"concept_feedback[{i}] 必须是对象")
+            continue
+        concept = cf.get("concept")
+        if not isinstance(concept, str) or not concept.strip():
+            errs.append(f"concept_feedback[{i}].concept 必须是非空字符串")
+            concept = ""
+        status = cf.get("status")
+        if status not in ("correct", "wrong"):
+            errs.append(f"concept_feedback[{i}].status 必须是 correct/wrong")
+            status = ""
+        note = cf.get("note")
+        if not isinstance(note, str):
+            note = ""
+        out_cf.append({"concept": concept, "status": status, "note": note})
+    return (
+        {
+            "verdict": verdict,
+            "annotations": out_ann,
+            "complexity": out_cx,
+            "solution": solution,
+            "concept_feedback": out_cf,
+        },
+        errs,
+    )
+
+
+def parse_install_suggestion(content: str) -> dict | None:
+    """解析环境建议 JSON；suggestion 缺失/非字符串时返回 None。"""
+    text = strip_fences(content)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    suggestion = data.get("suggestion")
+    if not isinstance(suggestion, str) or not suggestion.strip():
+        return None
+    return {"suggestion": suggestion}
+
+
 _EXAM_BLIND_STRIP = ("answer_index", "answer", "accepted", "solution", "reference_solution", "explanation", "source_annotations")
 
 
@@ -630,6 +844,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._handle_errors_resolve()
             elif self.path == "/api/review":
                 self._handle_review()
+            elif self.path == "/api/grand-exam":
+                self._handle_grand_exam()
+            elif self.path == "/api/grand-exam/submit":
+                self._handle_grand_exam_submit()
             else:
                 self._send_error(404, "未找到该资源")
         except Exception:
@@ -969,3 +1187,212 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_error(500, "代码审查结果解析失败，请重试")
             return
         self._send_json(200, {"review": review})
+
+    # ---- 4.6 大测验 ----
+
+    def _handle_grand_exam(self):
+        """出题：错误本 open 概念（无则语料高频概念）→ LLM 出题 → 存会话。
+
+        返回的 problems 剥掉 hidden_cases（客户端不得看到隐藏用例）。
+        """
+        data = self._parse_object()
+        if data is None:
+            return
+        count = data.get("count", 3)
+        if not isinstance(count, int) or isinstance(count, bool):
+            self._send_error(400, "count: 必须是整数")
+            return
+        count = max(1, min(count, 3))
+
+        with self.server.error_lock:
+            entries = load_error_book(self.server.out_dir)
+        open_concepts: list[str] = []
+        seen: set[str] = set()
+        for e in entries:
+            concept = e.get("concept")
+            if e.get("status") == "open" and isinstance(concept, str) and concept and concept not in seen:
+                seen.add(concept)
+                open_concepts.append(concept)
+        if not open_concepts:
+            open_concepts = _corpus_high_freq_concepts(self.server.ctx.units, top=5)
+        if not open_concepts:
+            open_concepts = ["综合运用"]
+        corpus_topics = _corpus_topics(self.server.ctx.units)
+
+        messages = build_grand_exam_messages(open_concepts, count, corpus_topics)
+        problems: list[dict] | None = None
+        for _attempt in range(2):
+            try:
+                content = self.server.ctx.chat_fn(messages)
+            except Exception as exc:
+                self._send_error(500, _llm_error_message(exc))
+                return
+            try:
+                raw = json.loads(strip_fences(content))
+            except json.JSONDecodeError as exc:
+                errs = [f"JSON 解析失败: {exc}"]
+            else:
+                problems, errs = validate_grand_exam(raw)
+            if not errs:
+                break
+            messages = messages + [
+                {
+                    "role": "user",
+                    "content": "你的输出未通过校验，错误如下，请修正后重新输出完整 JSON：\n"
+                    + "\n".join(errs),
+                }
+            ]
+        if problems is None:
+            self._send_error(500, "大测验出题结果解析失败，请重试")
+            return
+
+        session_id = uuid.uuid4().hex
+        self.server.grand_sessions[session_id] = {
+            "problems": problems,
+            "created_at": _iso_now(),
+        }
+        public = [{k: v for k, v in p.items() if k != "hidden_cases"} for p in problems]
+        self._send_json(200, {"session_id": session_id, "problems": public})
+
+    def _handle_grand_exam_submit(self):
+        """提交判题：本地沙箱真实运行隐藏用例 → 综合审查 → 更新错误本。
+
+        全部用例 unavailable（环境缺失）→ run_status=unverified、label=未验证运行、
+        得分按静态审查分数封顶 50（可运行性按满分 50% 赋分），并请求环境安装建议。
+        """
+        data = self._parse_object()
+        if data is None:
+            return
+        session_id = data.get("session_id")
+        if not isinstance(session_id, str) or not session_id:
+            self._send_error(400, "session_id: 必须是非空字符串")
+            return
+        session = self.server.grand_sessions.get(session_id)
+        if session is None:
+            self._send_error(404, "未找到该大测验会话")
+            return
+        solutions = data.get("solutions")
+        if not isinstance(solutions, list) or not solutions:
+            self._send_error(400, "solutions: 必须是非空数组")
+            return
+        problems = {p["id"]: p for p in session["problems"]}
+        clean: list[dict] = []
+        for i, s in enumerate(solutions):
+            if not isinstance(s, dict):
+                self._send_error(400, f"solutions[{i}]: 必须是对象")
+                return
+            pid = s.get("problem_id")
+            if not isinstance(pid, str) or not pid:
+                self._send_error(400, f"solutions[{i}].problem_id: 必须是非空字符串")
+                return
+            if pid not in problems:
+                self._send_error(404, f"未找到题目: {pid}")
+                return
+            code = s.get("code")
+            if not isinstance(code, str) or not code.strip():
+                self._send_error(400, f"solutions[{i}].code: 必须是非空字符串")
+                return
+            language = s.get("language")
+            if not isinstance(language, str) or not language.strip():
+                self._send_error(400, f"solutions[{i}].language: 必须是非空字符串")
+                return
+            clean.append({"problem_id": pid, "language": language, "code": code})
+
+        results: list[dict] = []
+        for sol in clean:
+            problem = problems[sol["problem_id"]]
+            title = problem.get("title", "")
+            required_concept = problem.get("required_concept", "")
+            hidden = problem.get("hidden_cases", [])
+            case_results = run_cases(sol["language"], sol["code"], hidden)
+
+            if not case_results or all(r.get("status") == "unavailable" for r in case_results):
+                run_status = "unverified"
+                capped = True
+                label = "未验证运行"
+            else:
+                run_status = "verified"
+                capped = False
+                label = None
+
+            # 综合审查（真实运行结果；未验证时原样传 unavailable 结果做静态审查）。
+            review_messages = build_grand_review_messages(
+                problem, sol["language"], sol["code"], case_results
+            )
+            review: dict | None = None
+            for _attempt in range(2):
+                try:
+                    content = self.server.ctx.chat_fn(review_messages)
+                except Exception as exc:
+                    self._send_error(500, _llm_error_message(exc))
+                    return
+                try:
+                    raw = json.loads(strip_fences(content))
+                except json.JSONDecodeError as exc:
+                    errs = [f"JSON 解析失败: {exc}"]
+                else:
+                    review, errs = validate_grand_review(raw)
+                if not errs:
+                    break
+                review_messages = review_messages + [
+                    {
+                        "role": "user",
+                        "content": "你的输出未通过校验，错误如下，请修正后重新输出完整 JSON：\n"
+                        + "\n".join(errs),
+                    }
+                ]
+            if review is None:
+                self._send_error(500, "大测验综合审查结果解析失败，请重试")
+                return
+
+            if run_status == "unverified":
+                # 可运行性按满分 50% 赋分：静态审查分（pass=100/partial=50/fail=0）封顶 50。
+                static_score = {"pass": 100, "partial": 50, "fail": 0}.get(review["verdict"], 0)
+                score = min(static_score, 50)
+                suggestion = None
+                try:
+                    sug_content = self.server.ctx.chat_fn(
+                        build_install_suggestion_messages(problem, sol["language"])
+                    )
+                    parsed = parse_install_suggestion(sug_content)
+                    if parsed is not None:
+                        suggestion = parsed["suggestion"]
+                except Exception:
+                    suggestion = None
+            else:
+                passed = sum(1 for r in case_results if r.get("status") == "pass")
+                score = round(100 * passed / len(case_results)) if case_results else 0
+                suggestion = None
+
+            with self.server.error_lock:
+                if required_concept:
+                    if review["verdict"] in ("fail", "partial"):
+                        _add_error(self.server.out_dir, required_concept, title, "大测验")
+                    elif review["verdict"] == "pass":
+                        _resolve_concept(self.server.out_dir, required_concept)
+
+            item: dict = {
+                "problem_id": sol["problem_id"],
+                "title": title,
+                "required_concept": required_concept,
+                "run_status": run_status,
+                "capped": capped,
+                "score": score,
+                "case_results": [
+                    {
+                        "input": r.get("input", ""),
+                        "expected": r.get("expected", ""),
+                        "output": r.get("output", ""),
+                        "status": r.get("status", ""),
+                    }
+                    for r in case_results
+                ],
+                "review": review,
+            }
+            if label is not None:
+                item["label"] = label
+            if suggestion is not None:
+                item["install_suggestion"] = suggestion
+            results.append(item)
+
+        self._send_json(200, {"results": results})

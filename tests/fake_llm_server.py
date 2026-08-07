@@ -10,6 +10,11 @@ POST /v1/chat/completions 按 system prompt 中的输出类型标记路由：
 - 输出类型：概念提取 → {"concept": "闭包"}
 - 输出类型：代码审查批注 → 固定的合法代码审查 JSON（error+complexity 两条批注、
   fixed_code 含 # [修正点 1]、复杂度两档，通过 validate_review_result）
+- 输出类型：大测验命题     → 固定的 2 道合法大测验题 JSON（p1 闭包/求和、p2 迭代器/计数，
+  各含 3-4 个隐藏用例，通过 validate_grand_exam）
+- 输出类型：大测验综合审查 → 固定的合法综合审查 JSON（verdict partial、2 条批注、
+  复杂度两档、题解、概念反馈，通过 validate_grand_review）
+- 输出类型：环境建议     → {"suggestion": "请安装 Node.js 18+..."}（通过 parse_install_suggestion）
 - 输出类型：答疑     → 纯文本回答（无 JSON，含 markdown）
 - 其他（课程生成）   → 固定的合法 curriculum JSON（内容通过 validate_curriculum，
   corpus_refs 可解析到 tests/fixtures/corpus.jsonl）。
@@ -234,12 +239,114 @@ FAKE_REVIEW_RESULT = {
     ],
 }
 
+# 通过 src/nnjwb/server.py:validate_grand_exam。p1 隐藏用例为"每行整数求和"，
+# E2E 用真实 Python 解答可全部通过（真实沙箱判题证据）；p2 为"每行正整数个数"。
+FAKE_GRAND_EXAM_PROBLEMS = [
+    {
+        "id": "p1",
+        "title": "闭包计数器",
+        "background": (
+            "在函数式编程中，闭包是外层函数返回内层函数、内层函数记住外层变量的结构"
+            "（来源：functions#函数）。本题目把「状态记忆」包装成累加统计场景。"
+        ),
+        "task": "从标准输入读取多行，每行包含若干空格分隔的整数；对每一行输出该行整数的和。",
+        "input_spec": "多行文本，每行若干个空格分隔的整数。",
+        "output_spec": "每行输入对应一行输出：该行整数的和。",
+        "constraints": "每行整数个数 1-100，绝对值 ≤10^9。",
+        "sample_input": "1 2\n3 4 5\n",
+        "sample_output": "3\n12\n",
+        "required_concept": "闭包",
+        "hidden_cases": [
+            {"input": "1 2 3\n", "expected": "6"},
+            {"input": "10 20 30 40\n", "expected": "100"},
+            {"input": "-1 -2 -3\n", "expected": "-6"},
+            {"input": "0 0 0 0\n", "expected": "0"},
+        ],
+    },
+    {
+        "id": "p2",
+        "title": "迭代器逐行计数",
+        "background": (
+            "迭代器按需逐个产出元素（惰性求值），for 循环背后就是迭代器（来源：functions#函数）。"
+            "本题目要求用流式处理思路逐行消费输入。"
+        ),
+        "task": "从标准输入读取多行；每行是若干空格分隔的整数；对每一行输出该行中正整数的个数。",
+        "input_spec": "多行文本，每行若干个空格分隔的整数。",
+        "output_spec": "每行输入对应一行输出：该行正整数的个数。",
+        "constraints": "每行整数个数 1-100。",
+        "sample_input": "1 -2 3\n-1 -2\n",
+        "sample_output": "2\n0\n",
+        "required_concept": "迭代器",
+        "hidden_cases": [
+            {"input": "1 2 3\n", "expected": "3"},
+            {"input": "-1 -2\n", "expected": "0"},
+            {"input": "5 -5 0 7\n", "expected": "2"},
+        ],
+    },
+]
+
+# 通过 src/nnjwb/server.py:validate_grand_review（verdict partial、2 条批注、
+# 复杂度两档、solution 非空、concept_feedback 合法）。E2E 中锚定到提交的
+# 求和解答（第 1 行 import sys / 第 2 行 for line in sys.stdin）。
+FAKE_GRAND_REVIEW = {
+    "verdict": "partial",
+    "annotations": [
+        {
+            "line": 1,
+            "type": "explain",
+            "title": "导入标准输入",
+            "text": (
+                "import sys 引入标准输入输出模块，程序从这里读取 stdin。就像在厨房里先把水龙头接好："
+                "sys.stdin 是输入流，按行迭代即可逐个取出数据行。这里用 sys.stdin 逐行处理，"
+                "符合判题约定（程序只读 stdin、写 stdout）。"
+            ),
+            "concrete_explanation": "第 1 行 `import sys` 提供 sys.stdin/sys.stdout，后续 for 循环从 sys.stdin 读取每一行输入。",
+            "doc_ref": "basics#变量与赋值",
+        },
+        {
+            "line": 2,
+            "type": "complexity",
+            "title": "逐行线性处理 O(N)",
+            "text": (
+                "for 循环对输入流做一次线性扫描，每行内 split 后求和，整体复杂度 O(N)（N 为输入总字符数）。"
+                "规模推演：1 万行、每行 100 个数时约 10^6 次操作、1 秒内完成；100 万行时约 10^8 次、"
+                "约 100 秒量级，对单文件判题仍在可接受范围。"
+            ),
+            "concrete_explanation": "第 2 行 `for line in sys.stdin:` 每轮消费一行，不把整个文件读进内存，适合大输入。",
+            "doc_ref": "functions#函数",
+        },
+    ],
+    "complexity": [
+        {"scale": "1 万行 × 100 个数", "ops": "10^6 次", "time": "约 1 秒"},
+        {"scale": "100 万行 × 100 个数", "ops": "10^8 次", "time": "约 100 秒"},
+    ],
+    "solution": (
+        "正确思路：逐行读取 stdin（生成器式迭代，惰性消费不占内存），每行 split 后求和输出"
+        "（来源：functions#函数）。判题按行比对输出，空白差异不影响判对。"
+    ),
+    "concept_feedback": [
+        {
+            "concept": "闭包",
+            "status": "wrong",
+            "note": "本题要求体会闭包/状态记忆，当前实现未显式使用闭包；可把累加状态封装进外层函数返回的内层函数中。",
+        }
+    ],
+}
+
+# 通过 src/nnjwb/server.py:parse_install_suggestion。
+FAKE_INSTALL_SUGGESTION = {
+    "suggestion": "请安装 Node.js 18+（参考语料中关于运行环境的说明），或改用已就绪的 Python 环境重新提交本题。"
+}
+
 _MARKER_EXERCISE = "输出类型：单题练习"
 _MARKER_CHECK = "输出类型：批改"
 _MARKER_ASK = "输出类型：答疑"
 _MARKER_EXAM = "输出类型：考试批改"
 _MARKER_CONCEPT = "输出类型：概念提取"
 _MARKER_REVIEW = "输出类型：代码审查批注"
+_MARKER_GRAND_EXAM = "输出类型：大测验命题"
+_MARKER_GRAND_REVIEW = "输出类型：大测验综合审查"
+_MARKER_INSTALL = "输出类型：环境建议"
 # 同主题变体：变体请求同时携带单题练习 marker，须先于 _MARKER_EXERCISE 判断。
 _MARKER_VARIANT = "同主题变体"
 
@@ -256,6 +363,9 @@ _stats = {
     "exam": 0,
     "concept": 0,
     "review": 0,
+    "grand_exam": 0,
+    "grand_review": 0,
+    "install": 0,
 }
 
 
@@ -407,6 +517,15 @@ class _Handler(BaseHTTPRequestHandler):
         elif _MARKER_REVIEW in system:
             _stats["review"] += 1
             content = json.dumps(FAKE_REVIEW_RESULT, ensure_ascii=False)
+        elif _MARKER_GRAND_EXAM in system:
+            _stats["grand_exam"] += 1
+            content = json.dumps({"problems": FAKE_GRAND_EXAM_PROBLEMS}, ensure_ascii=False)
+        elif _MARKER_GRAND_REVIEW in system:
+            _stats["grand_review"] += 1
+            content = json.dumps(FAKE_GRAND_REVIEW, ensure_ascii=False)
+        elif _MARKER_INSTALL in system:
+            _stats["install"] += 1
+            content = json.dumps(FAKE_INSTALL_SUGGESTION, ensure_ascii=False)
         elif _MARKER_ASK in system:
             _stats["ask"] += 1
             content = FAKE_ASK_ANSWER
