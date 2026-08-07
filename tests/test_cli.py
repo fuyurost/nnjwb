@@ -377,8 +377,35 @@ def test_build_help_shows_50000_default():
     assert result.exit_code == 0
     assert "50000" in result.output
     assert "--coverage" in result.output
+    assert "--embed-corpus" in result.output
     assert "--yes" in result.output
     assert "--no-cache" in result.output
+
+
+def test_build_embed_corpus_flag(fixtures_dir, tmp_path, monkeypatch):
+    def fake_chat(messages, **kwargs):
+        return curriculum_json()
+
+    monkeypatch.setattr("nnjwb.cli.chat", fake_chat)
+    out_dir = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        [
+            "build",
+            str(fixtures_dir / "corpus.jsonl"),
+            "--out",
+            str(out_dir),
+            "--embed-corpus",
+        ],
+    )
+    assert result.exit_code == 0, _streams(result)
+    streams = _streams(result)
+    assert "已嵌入语料 4 单元（约 0.0 MB）" in streams
+    saved = json.loads((out_dir / "curriculum.json").read_text(encoding="utf-8"))
+    assert len(saved["units"]) == 4
+    assert saved["units"][0]["path"] == "basics"
+    html = (out_dir / "index.html").read_text(encoding="utf-8")
+    assert '<a class="nav-link" href="#/corpus">语料库</a>' in html
 
 
 # ---------------------------------------------------------------- serve

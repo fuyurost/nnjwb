@@ -51,3 +51,23 @@ def test_embedded_json_escapes_close_tags(tmp_path):
     block = _extract_block(html)
     assert "</" not in block
     assert "<\\/div>" in block
+
+
+def test_render_with_embedded_units_keeps_them(tmp_path):
+    """--embed-corpus 的产物：units 随 curriculum JSON 原样内联进 HTML。"""
+    data = sample_curriculum()
+    data["units"] = [
+        {
+            "path": "basics",
+            "title": "变量与赋值",
+            "url": "https://example.org/basics",
+            "heading_path": ["变量与赋值"],
+            "markdown": "## 重新绑定\n\n重新赋值只是让名字指向新对象：",
+        }
+    ]
+    render(data, tmp_path)
+    html = (tmp_path / "index.html").read_text(encoding="utf-8")
+    embedded = json.loads(_extract_block(html))
+    assert embedded["units"] == data["units"]
+    saved = json.loads((tmp_path / "curriculum.json").read_text(encoding="utf-8"))
+    assert saved["units"] == data["units"]

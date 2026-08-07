@@ -647,6 +647,41 @@ body.drawer-open { overflow: hidden; }
 .err-time { font-size: 12px; color: var(--md-on-surface-variant); }
 .empty-tip { color: var(--md-on-surface-variant); font-size: 14px; padding: 18px 4px; }
 
+/* 语料库（4.7） */
+.corpus-search { margin: 14px 0 10px; }
+.corpus-search-input {
+  width: 100%; height: 40px; padding: 0 12px; box-sizing: border-box;
+  border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-sm);
+  background: var(--md-surface); color: var(--md-on-surface); font-size: 14px;
+}
+.corpus-search-input:focus { outline: none; border-color: var(--md-primary); }
+.corpus-count { color: var(--md-on-surface-variant); font-size: 13.5px; margin: 4px 0 10px; }
+.corpus-list { display: flex; flex-direction: column; gap: 10px; }
+.corpus-item {
+  border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md);
+  padding: 10px 14px; cursor: pointer; background: var(--md-surface);
+}
+.corpus-item:hover { border-color: var(--md-primary); }
+.corpus-item:focus { outline: 2px solid var(--md-primary); outline-offset: 1px; }
+.corpus-item-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.corpus-item-path { font-family: var(--mono); font-size: 12.5px; color: var(--md-primary); }
+.corpus-item-title { font-size: 15px; font-weight: 600; }
+.corpus-item-crumbs { font-size: 12.5px; color: var(--md-on-surface-variant); margin-top: 2px; }
+.corpus-item-snippet { font-size: 13px; color: var(--md-on-surface-variant); margin-top: 6px; line-height: 1.6; }
+.corpus-detail {
+  margin-top: 18px; border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-md); padding: 16px 18px; background: var(--md-surface);
+}
+.corpus-detail-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.corpus-detail-title { font-size: 18px; font-weight: 600; }
+.corpus-detail-path {
+  width: 100%; font-family: var(--mono); font-size: 12.5px;
+  color: var(--md-on-surface-variant); cursor: pointer;
+}
+.corpus-detail-path:hover { color: var(--md-primary); }
+.corpus-pager { display: flex; align-items: center; gap: 12px; margin: 16px 0 4px; }
+.corpus-pager-info { color: var(--md-on-surface-variant); font-size: 13.5px; }
+
 /* 批注式代码审查（4.2） */
 .review-input-card {
   border: 1px solid var(--md-outline-variant);
@@ -1078,6 +1113,9 @@ body.drawer-open { overflow: hidden; }
     if (LIVE && h.indexOf("#/errors") === 0) {
       return { name: "errors" };
     }
+    if ((LIVE || (C.units && C.units.length)) && h.indexOf("#/corpus") === 0) {
+      return { name: "corpus" };
+    }
     return { name: "dashboard" };
   }
 
@@ -1101,6 +1139,9 @@ body.drawer-open { overflow: hidden; }
       h += '<a class="nav-link" href="#/exam">考试</a>';
       h += '<a class="nav-link" href="#/grand-exam">大测验</a>';
       h += '<a class="nav-link" href="#/errors">错题本</a>';
+    }
+    if (LIVE || (C.units && C.units.length)) {
+      h += '<a class="nav-link" href="#/corpus">语料库</a>';
     }
     nav.innerHTML = h;
     var ls = document.getElementById("side-lessons");
@@ -2712,6 +2753,250 @@ body.drawer-open { overflow: hidden; }
     window.scrollTo(0, 0);
   }
 
+  /* ---- 语料库（4.7） ---- */
+
+  function corpusHaystack(u) {
+    return ((u.path || "") + " " + (u.title || "") + " " +
+      ((u.heading_path || []).join(" ") || "") + " " + (u.markdown || "")).toLowerCase();
+  }
+
+  function renderCorpus(main) {
+    var content = document.createElement("div");
+    content.className = "content";
+    main.innerHTML = "";
+    main.appendChild(content);
+    var h1 = document.createElement("h1");
+    h1.className = "page-title";
+    h1.textContent = "语料库";
+    content.appendChild(h1);
+    var sub = document.createElement("p");
+    sub.className = "page-subtitle";
+    sub.textContent = "浏览全部语料单元，不限于课程引用的范围";
+    content.appendChild(sub);
+
+    var searchBox = document.createElement("div");
+    searchBox.className = "corpus-search";
+    var input = document.createElement("input");
+    input.type = "text";
+    input.id = "corpus-search-input";
+    input.className = "corpus-search-input";
+    input.placeholder = "搜索标题 / 路径 / 正文…";
+    input.spellcheck = false;
+    searchBox.appendChild(input);
+    content.appendChild(searchBox);
+
+    var countEl = document.createElement("div");
+    countEl.className = "corpus-count";
+    content.appendChild(countEl);
+
+    var listEl = document.createElement("div");
+    listEl.className = "corpus-list";
+    content.appendChild(listEl);
+
+    var detailEl = document.createElement("div");
+    detailEl.className = "corpus-detail hidden";
+    content.appendChild(detailEl);
+
+    var pagerEl = document.createElement("div");
+    pagerEl.className = "corpus-pager";
+    content.appendChild(pagerEl);
+
+    var state = { q: "", page: 1, perPage: 20, total: 0 };
+    var debounceTimer = null;
+
+    function openDetail(u, markdown) {
+      detailEl.classList.remove("hidden");
+      detailEl.innerHTML = "";
+      var head = document.createElement("div");
+      head.className = "corpus-detail-head";
+      var title = document.createElement("div");
+      title.className = "corpus-detail-title";
+      title.textContent = u.title || u.path || "";
+      head.appendChild(title);
+      if (/^https:/i.test(u.url || "")) {
+        var link = document.createElement("a");
+        link.className = "btn ghost";
+        link.href = u.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "打开原文";
+        head.appendChild(link);
+      }
+      var pathLine = document.createElement("div");
+      pathLine.className = "corpus-detail-path";
+      pathLine.textContent = (u.path || "") +
+        (u.heading_path && u.heading_path.length ? " / " + u.heading_path.join(" / ") : "");
+      pathLine.title = "点击复制路径";
+      pathLine.addEventListener("click", function () {
+        var copied = function () { snackbar("路径已复制"); };
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(u.path || "").then(copied, function () {});
+          } else {
+            var ta = document.createElement("textarea");
+            ta.value = u.path || "";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+            copied();
+          }
+        } catch (e) {}
+      });
+      head.appendChild(pathLine);
+      detailEl.appendChild(head);
+      var body = document.createElement("div");
+      body.className = "md";
+      body.innerHTML = md(markdown || "");
+      detailEl.appendChild(body);
+      highlightScope(detailEl);
+      detailEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function resultItem(u, onClick) {
+      var item = document.createElement("div");
+      item.className = "corpus-item";
+      item.tabIndex = 0;
+      var head = document.createElement("div");
+      head.className = "corpus-item-head";
+      var pathEl = document.createElement("span");
+      pathEl.className = "corpus-item-path";
+      pathEl.textContent = u.path || "";
+      var titleEl = document.createElement("span");
+      titleEl.className = "corpus-item-title";
+      titleEl.textContent = u.title || "";
+      head.appendChild(pathEl);
+      head.appendChild(titleEl);
+      item.appendChild(head);
+      if (u.heading_path && u.heading_path.length) {
+        var crumbs = document.createElement("div");
+        crumbs.className = "corpus-item-crumbs";
+        crumbs.textContent = u.heading_path.join(" / ");
+        item.appendChild(crumbs);
+      }
+      var snipText = u.snippet || (u.markdown || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      if (snipText) {
+        var snip = document.createElement("div");
+        snip.className = "corpus-item-snippet";
+        snip.textContent = snipText;
+        item.appendChild(snip);
+      }
+      item.addEventListener("click", function () { onClick(u); });
+      item.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick(u);
+        }
+      });
+      return item;
+    }
+
+    function renderList(items, onClick) {
+      listEl.innerHTML = "";
+      if (!items.length) {
+        var tip = document.createElement("div");
+        tip.className = "empty-tip";
+        tip.textContent = state.q ? "没有匹配的单元。" : "语料库为空。";
+        listEl.appendChild(tip);
+        return;
+      }
+      for (var i = 0; i < items.length; i++) {
+        listEl.appendChild(resultItem(items[i], onClick));
+      }
+    }
+
+    function renderPager(load) {
+      pagerEl.innerHTML = "";
+      var pages = Math.max(1, Math.ceil(state.total / state.perPage));
+      var prev = document.createElement("button");
+      prev.type = "button";
+      prev.className = "btn ghost";
+      prev.textContent = "上一页";
+      prev.disabled = state.page <= 1;
+      prev.addEventListener("click", function () {
+        if (state.page <= 1) return;
+        state.page--;
+        load();
+      });
+      var info = document.createElement("span");
+      info.className = "corpus-pager-info";
+      info.textContent = "第 " + state.page + " / " + pages + " 页";
+      var next = document.createElement("button");
+      next.type = "button";
+      next.className = "btn ghost";
+      next.textContent = "下一页";
+      next.disabled = state.page >= pages;
+      next.addEventListener("click", function () {
+        if (state.page >= pages) return;
+        state.page++;
+        load();
+      });
+      pagerEl.appendChild(prev);
+      pagerEl.appendChild(info);
+      pagerEl.appendChild(next);
+    }
+
+    if (LIVE) {
+      function loadServer() {
+        var url = "/api/units?page=" + state.page + "&per_page=" + state.perPage;
+        if (state.q) url += "&q=" + encodeURIComponent(state.q);
+        apiGet(url, function (res) {
+          if (res.error) { listEl.innerHTML = ""; return; }
+          state.total = res.total || 0;
+          countEl.textContent = "共 " + state.total + " 个单元";
+          renderList(res.units || [], function (u) {
+            apiGet("/api/unit?path=" + encodeURIComponent(u.path || ""), function (res2) {
+              if (res2.error) return;
+              openDetail(res2, res2.markdown);
+            });
+          });
+          renderPager(loadServer);
+        });
+      }
+      loadServer();
+      input.addEventListener("input", function () {
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(function () {
+          state.q = input.value.trim();
+          state.page = 1;
+          loadServer();
+        }, 300);
+      });
+    } else {
+      var ALL = C.units || [];
+      state.total = ALL.length;
+      countEl.textContent = "共 " + state.total + " 个单元";
+      function loadStatic() {
+        var ql = state.q.toLowerCase();
+        var matched = [];
+        var total = 0;
+        for (var i = 0; i < ALL.length; i++) {
+          if (corpusHaystack(ALL[i]).indexOf(ql) !== -1) {
+            total++;
+            if (matched.length < 50) matched.push(ALL[i]);
+          }
+        }
+        state.total = total;
+        countEl.textContent = "共 " + total + " 个单元" +
+          (total > matched.length ? "（仅显示前 50 条）" : "");
+        renderList(matched, function (u) {
+          openDetail(u, u.markdown);
+        });
+        pagerEl.innerHTML = "";
+      }
+      loadStatic();
+      input.addEventListener("input", function () {
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(function () {
+          state.q = input.value.trim();
+          loadStatic();
+        }, 300);
+      });
+    }
+    content.appendChild(footerEl());
+    window.scrollTo(0, 0);
+  }
+
   /* ---- 批注式代码审查（4.2） ---- */
 
   function reviewTypeLabel(t) {
@@ -3044,6 +3329,8 @@ body.drawer-open { overflow: hidden; }
       renderGrandExam(main);
     } else if (r.name === "errors") {
       renderErrors(main);
+    } else if (r.name === "corpus") {
+      renderCorpus(main);
     } else {
       renderDashboard(main);
     }

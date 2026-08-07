@@ -101,6 +101,11 @@ def build(
     ),
     yes: bool = typer.Option(False, "--yes", help="跳过费用确认（仅 --coverage 时生效）"),
     no_cache: bool = typer.Option(False, "--no-cache", help="禁用语料哈希缓存，强制重新调用 LLM"),
+    embed_corpus: bool = typer.Option(
+        False,
+        "--embed-corpus",
+        help="把语料全文嵌入生成的 HTML（可离线浏览语料库；大语料会增大文件）",
+    ),
     quiet: bool = typer.Option(False, "--quiet", is_flag=True, help="不打印摘要"),
 ) -> None:
     """从语料生成交互式教学 HTML。"""
@@ -146,6 +151,7 @@ def build(
             quiet=quiet,
             coverage=coverage,
             cache_key=cache_key,
+            embed_corpus=embed_corpus,
         )
         _register_zone(out, title, str(corpus))
         if not quiet:
@@ -185,6 +191,17 @@ def _register_zone(out: Path, title: str | None, corpus: str) -> None:
         typer.echo(f"学习区注册失败: {exc}", err=True)
 
 
+def _unit_embed(unit) -> dict:
+    """单元 → 嵌入 curriculum["units"] 的字典（只保留前端展示字段，去掉 site/seq/tokens）。"""
+    return {
+        "path": unit.path,
+        "title": unit.title,
+        "url": unit.url,
+        "heading_path": unit.heading_path,
+        "markdown": unit.markdown,
+    }
+
+
 def generate_and_render(
     units,
     opts: dict,
@@ -194,12 +211,14 @@ def generate_and_render(
     quiet: bool = False,
     coverage: bool = False,
     cache_key: str | None = None,
+    embed_corpus: bool = False,
 ) -> tuple[dict, int]:
     """build / serve / 向导共享的生成+渲染路径。
 
     --from-curriculum 或 LLM 生成课程 → 渲染 HTML → 打印摘要（quiet 时跳过）。
     cache_key 非空且缓存命中（语料未变化）时直接复用已有 curriculum.json，
     不调用 LLM（0 token）；生成成功后按需写入缓存元数据。
+    embed_corpus 为真时把全部单元全文写入 curriculum["units"]（供静态 HTML 离线浏览语料库）。
     返回 (curriculum, 丢弃的 corpus_refs 数)。
     """
     coverage_stats: dict | None = None
@@ -215,6 +234,12 @@ def generate_and_render(
         curriculum, dropped_total, coverage_stats = generate_curriculum_coverage(units, opts, chat_fn)
     else:
         curriculum, dropped_total = generate_curriculum(units, opts, chat_fn)
+    if embed_corpus:
+        embedded = [_unit_embed(u) for u in units]
+        curriculum["units"] = embedded
+        if not quiet:
+            size_mb = len(json.dumps(embedded, ensure_ascii=False).encode("utf-8")) / 1024 / 1024
+            typer.echo(f"已嵌入语料 {len(embedded)} 单元（约 {size_mb:.1f} MB）")
     if not reused and cache_key is not None:
         _write_cache(out, cache_key)
     render(curriculum, out)
